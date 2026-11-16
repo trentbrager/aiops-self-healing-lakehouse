@@ -19,7 +19,12 @@ RUN apt-get update \
 COPY docker/dbt-runner/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
-RUN useradd --create-home --uid 10001 dbt
+# The dbt user must own the project directory itself: dbt writes
+# dbt_packages/, logs/, and target/ there. COPY --chown only changes the
+# copied files, so create and chown the directory first.
+RUN useradd --create-home --uid 10001 dbt \
+    && mkdir -p /opt/dbt \
+    && chown dbt:dbt /opt/dbt
 WORKDIR /opt/dbt
 
 COPY --chown=dbt:dbt dbt/ /opt/dbt/

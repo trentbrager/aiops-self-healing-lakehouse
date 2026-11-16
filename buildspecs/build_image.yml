@@ -14,10 +14,10 @@ phases:
         if aws ecr describe-images --repository-name "${ECR_REPOSITORY_URL#*/}" --image-ids imageTag="${IMAGE_TAG}" >/dev/null 2>&1; then
           echo "Image ${IMAGE_TAG} already exists; skipping build (immutable tags)."
         else
-          docker build -f docker/dbt-runner/Dockerfile -t "${ECR_REPOSITORY_URL}:${IMAGE_TAG}" .
-          docker push "${ECR_REPOSITORY_URL}:${IMAGE_TAG}"
+          docker build --progress=plain -f docker/dbt-runner/Dockerfile -t "${ECR_REPOSITORY_URL}:${IMAGE_TAG}" . \
+            && docker push "${ECR_REPOSITORY_URL}:${IMAGE_TAG}"
         fi
-  post_build:
-    commands:
+      # Record the tag only after the image is in ECR. (post_build runs even
+      # when build fails, so this must stay in the build phase.)
       - aws ssm put-parameter --name "${IMAGE_TAG_PARAMETER}" --value "${IMAGE_TAG}" --type String --overwrite
       - echo "Deployed image tag is now ${IMAGE_TAG}"
