@@ -1,0 +1,24 @@
+sources:
+  - name: stage
+    description: >
+      Stage layer. Iceberg tables appended by the stage loader Lambda. Every
+      column is a string, and the schema evolves with the upstream payload,
+      so schema drift lands here first.
+    schema: "{{ env_var('DBT_STAGE_DATABASE', 'aiops_stage') }}"
+    tables:
+      - name: nws_hourly_forecast
+        description: One row per NWS hourly forecast period, per location, per ingest run.
+        data_tests:
+          - elementary.schema_changes:
+              config:
+                tags: [elementary, schema_drift]
+
+      - name: air_quality_hourly
+        description: One row per Open-Meteo air quality hour, per location, per ingest run.
+        data_tests:
+          - elementary.schema_changes:
+              config:
+                tags: [elementary, schema_drift]
+
+      - name: ingestion_audit
+        description: One row per source and location API call, per ingest run (success or failure).

@@ -1,0 +1,122 @@
+# Demo runbook: failure classes
+
+Each scenario injects one of the three failure classes from the AutonomETL paper, runs the pipeline, and shows the signal that the Phase 2 agents will receive. Reset the switch after each scenario.
+
+The switch is an SSM parameter the ingest Lambda reads on every run:
+
+```bash
+scripts/inject_fault.sh status
+scripts/inject_fault.sh <none|schema_drift|null_spike|api_timeout> [nws_hourly_forecast|air_quality_hourly|all] [null_fraction]
+```
+
+Run the pipeline and watch the events:
+
+```bash
+scripts/run_pipeline.sh          # about 5 to 8 minutes end to end
+scripts/show_events.sh 30
+```
+
+## Scenario 1: schema drift
+
+The producer renames `shortForecast` to `forecastSummary` and starts sending `windGust` (NWS), or renames `pm2_5` to `pm25` (air quality).
+
+```bash
+scripts/inject_fault.sh schema_drift nws_hourly_forecast
+scripts/run_pipeline.sh
+scripts/show_events.sh 30
+scripts/inject_fault.sh none
+```
+
+What to show:
+
+| Layer | Evidence |
+|---|---|
+| Raw | `forecastSummary` in the landed JSON |
+| Stage | New columns `forecast_summary` and `wind_gust` in `aiops_stage.nws_hourly_forecast` (the loader evolved the Iceberg schema) |
+| Bronze | `short_forecast` is null for the new rows; the build still succeeds |
+| Elementary | `schema_changes` on the source reports the added columns |
+| Event | `Anomaly Detected`, `anomaly_class = schema_drift` |
+
+Teaching point: with air quality drift (`pm2_5` to `pm25`) the same run also raises `null_spike` on `pm2_5_ugm3`. One root cause, two symptoms. That is exactly what the RCA agent must untangle.
+
+## Scenario 2: null spike
+
+70% of `pm2_5` and `us_aqi` values (air quality) or `temperature` and `shortForecast` (NWS) arrive null.
+
+```bash
+scripts/inject_fault.sh null_spike air_quality_hourly 0.7
+scripts/run_pipeline.sh
+scripts/show_events.sh 30
+scripts/inject_fault.sh none
+```
+
+What to show:
+
+| Layer | Evidence |
+|---|---|
+| Silver | `city_hourly_air_quality` keeps the latest pull per hour, so yesterday and today now carry the nulls |
+| Elementary | `column_anomalies` (`null_percent`, hourly buckets, sensitivity 3) fails against the backfilled baseline. Sensitivity 3 is the paper's Z >= 3 rule (Eq. 1). |
+| Event | `Anomaly Detected`, `anomaly_class = null_spike` |
+
+Run a normal pipeline afterwards: the next pull overwrites the bad hours in Silver and the test passes again.
+
+## Scenario 3: API timeout
+
+Requests use a 1 ms timeout, so every attempt times out. The retry policy backs off with jitter (paper Eq. 3) and gives up after `max_attempts`.
+
+```bash
+scripts/inject_fault.sh api_timeout air_quality_hourly
+scripts/run_pipeline.sh
+scripts/show_events.sh 30
+scripts/inject_fault.sh none
+```
+
+What to show:
+
+| Layer | Evidence |
+|---|---|
+| Ingest Lambda log | Each attempt, the backoff delay chosen, and the final failure |
+| Bronze | `pipeline_ingestion_audit` rows with `status_cd = 'failed'`, `error_type_cd = 'timeout'`, `attempt_count = 4` |
+| dbt | `ingestion_healthy` test warns on the latest run |
+| Gold | `fct_pipeline_health_daily.call_success_rate` drops |
+| Event | `Anomaly Detected`, `anomaly_class = api_timeout` |
+
+The pipeline itself still succeeds, and the API failure is recorded as data. After 7 or more days of history, `volume_anomalies` on the Bronze tables also flags the drop.
+
+## Useful queries
+
+```sql
+-- Latest test outcomes
+select detected_at, test_short_name, table_name, column_name, status, test_results_description
+from aiops_elementary.elementary_test_results
+order by detected_at desc
+limit 30;
+
+-- API health by run
+select * from aiops_silver.ingestion_runs order by ingested_ts desc limit 20;
+
+-- Did drift reach Stage?
+select column_name from information_schema.columns
+where table_schema = 'aiops_stage' and table_name = 'nws_hourly_forecast'
+order by ordinal_position;
+```
+
+## Event envelope (input for Phase 2)
+
+Every `Anomaly Detected` event carries the fields the paper's inter-agent protocol needs (Section IV.D). Phase 1 fills detection; the agents fill the rest.
+
+```json
+{
+  "envelope_version": "1.0",
+  "pipeline_id": "aiops-pipeline",
+  "run_id": "manual-20261120T150102",
+  "failure_timestamp": "2026-11-20T15:07:44+00:00",
+  "anomaly_class": "null_spike",
+  "detection": {"detector": "elementary", "signal_count": 2, "confidence": null},
+  "evidence": [{"test_short_name": "column_anomalies", "table_name": "city_hourly_air_quality", "column_name": "pm2_5_ugm3", "status": "warn", "...": "..."}],
+  "telemetry": {"ingest_summary": {"...": "..."}, "fault_injection": {"mode": "null_spike"}, "dbt_exit_code": 0},
+  "root_causes": [],
+  "remediation": null,
+  "summary": "2 null_spike signal(s) on city_hourly_air_quality"
+}
+```

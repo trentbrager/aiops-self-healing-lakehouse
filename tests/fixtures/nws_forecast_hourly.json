@@ -1,0 +1,58 @@
+{
+  "type": "Feature",
+  "properties": {
+    "units": "us",
+    "forecastGenerator": "HourlyForecastGenerator",
+    "generatedAt": "2026-11-16T12:05:41+00:00",
+    "updateTime": "2026-11-16T10:58:21+00:00",
+    "validTimes": "2026-11-16T04:00:00+00:00/P7DT21H",
+    "elevation": { "unitCode": "wmoUnit:m", "value": 256.0 },
+    "periods": [
+      {
+        "number": 1,
+        "name": "",
+        "startTime": "2026-11-16T06:00:00-06:00",
+        "endTime": "2026-11-16T07:00:00-06:00",
+        "isDaytime": false,
+        "temperature": 31,
+        "temperatureUnit": "F",
+        "temperatureTrend": "",
+        "probabilityOfPrecipitation": { "unitCode": "wmoUnit:percent", "value": 10 },
+        "dewpoint": { "unitCode": "wmoUnit:degC", "value": -3.3 },
+        "relativeHumidity": { "unitCode": "wmoUnit:percent", "value": 80 },
+        "windSpeed": "10 mph",
+        "windDirection": "NW",
+        "icon": "https://api.weather.gov/icons/land/night/bkn,10?size=small",
+        "shortForecast": "Mostly Cloudy",
+        "detailedForecast": ""
+      },
+      {
+        "number": 2,
+        "name": "",
+        "startTime": "2026-11-16T07:00:00-06:00",
+        "endTime": "2026-11-16T08:00:00-06:00",
+        "isDaytime": true,
+        "temperature": 32,
+        "temperatureUnit": "F",
+        "temperatureTrend": "",
+        "probabilityOfPrecipitation": { "unitCode": "wmoUnit:percent", "value": 20 },
+        "dewpoint": { "unitCode": "wmoUnit:degC", "value": -2.8 },
+        "relativeHumidity": { "unitCode": "wmoUnit:percent", "value": 78 },
+        "windSpeed": "10 to 15 mph",
+        "windDirection": "NNW",
+        "icon": "https://api.weather.gov/icons/land/day/sct?size=small",
+        "shortForecast": "Partly Sunny",
+        "detailedForecast": ""
+      }
+    ]
+  },
+  "_point": {
+    "gridId": "MPX",
+    "gridX": 116,
+    "gridY": 71,
+    "timeZone": "America/Chicago",
+    "radarStation": "KMPX",
+    "relativeCity": "Saint Paul",
+    "relativeState": "MN"
+  }
+}

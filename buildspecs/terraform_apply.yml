@@ -1,0 +1,19 @@
+# Deploy stage: apply the approved commit. Picks up the image tag the Build
+# stage just recorded, so the task definition points at the new image.
+version: 0.2
+
+phases:
+  install:
+    commands:
+      - bash scripts/ci/install_terraform.sh "${TF_VERSION}"
+  build:
+    commands:
+      - cd "${TF_WORKING_DIR}"
+      - terraform init -input=false -no-color
+          -backend-config="bucket=${TF_STATE_BUCKET}"
+          -backend-config="key=${TF_STATE_KEY}"
+          -backend-config="region=${TF_STATE_REGION}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+      - terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan
+      - terraform apply -input=false -no-color -lock-timeout=5m tfplan

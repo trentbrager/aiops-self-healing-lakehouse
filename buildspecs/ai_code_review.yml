@@ -1,0 +1,12 @@
+# Review stage: AI coding agent review (assignment step "AI Coding Agent Review").
+# Phase 1 placeholder. Phase 2 replaces the build commands with a call to the
+# AI review agent, which writes its findings to the build log for the human
+# approver.
+version: 0.2
+
+phases:
+  build:
+    commands:
+      - echo "AI Coding Agent Review is not enabled yet (Phase 2)."
+      - echo "Commit under review: ${CODEBUILD_RESOLVED_SOURCE_VERSION}"
+      - git log -1 --stat 2>/dev/null || echo "(CodePipeline zip artifact has no git metadata)"

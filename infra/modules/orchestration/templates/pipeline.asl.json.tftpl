@@ -1,0 +1,203 @@
+{
+  "Comment": "AIOps lakehouse pipeline: ingest -> Stage (Iceberg) -> dbt build + Elementary -> publish results to the Observation Bus",
+  "StartAt": "SetDefaults",
+  "States": {
+    "SetDefaults": {
+      "Type": "Pass",
+      "Comment": "Defaults merged under the execution input, so callers only pass what they change",
+      "Result": {
+        "trigger": "manual",
+        "skip_ingest": false,
+        "ingest_options": {}
+      },
+      "ResultPath": "$.defaults",
+      "Next": "ResolveConfig"
+    },
+    "ResolveConfig": {
+      "Type": "Pass",
+      "Parameters": {
+        "config.$": "States.JsonMerge($.defaults, $$.Execution.Input, false)",
+        "run_id.$": "$$.Execution.Name",
+        "started_at.$": "$$.Execution.StartTime"
+      },
+      "Next": "ShouldIngest"
+    },
+    "ShouldIngest": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.config.skip_ingest",
+          "BooleanEquals": true,
+          "Next": "RunDbt"
+        }
+      ],
+      "Default": "Ingest"
+    },
+    "Ingest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ingest_function_arn}",
+        "Payload": {
+          "run_id.$": "$.run_id",
+          "options.$": "$.config.ingest_options"
+        }
+      },
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "ResultPath": "$.ingest",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PublishResults"
+        }
+      ],
+      "Next": "LoadStage"
+    },
+    "LoadStage": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${stage_loader_function_arn}",
+        "Payload": {
+          "run_id.$": "$.run_id",
+          "ingest.$": "$.ingest.result"
+        }
+      },
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "ResultPath": "$.stage",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PublishResults"
+        }
+      ],
+      "Next": "RunDbt"
+    },
+    "RunDbt": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "Cluster": "${cluster_arn}",
+        "TaskDefinition": "${task_definition_family}",
+        "LaunchType": "FARGATE",
+        "PropagateTags": "TASK_DEFINITION",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": ${subnet_ids_json},
+            "SecurityGroups": ${security_group_ids_json},
+            "AssignPublicIp": "ENABLED"
+          }
+        },
+        "Overrides": {
+          "ContainerOverrides": [
+            {
+              "Name": "${container_name}",
+              "Environment": [
+                { "Name": "RUN_ID", "Value.$": "$.run_id" },
+                { "Name": "PIPELINE_TRIGGER", "Value.$": "$.config.trigger" }
+              ]
+            }
+          ]
+        }
+      },
+      "ResultSelector": {
+        "task_arn.$": "$.TaskArn"
+      },
+      "ResultPath": "$.dbt",
+      "TimeoutSeconds": 3600,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PublishResults"
+        }
+      ],
+      "Next": "PublishResults"
+    },
+    "PublishResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${publish_results_function_arn}",
+        "Payload": {
+          "run_id.$": "$.run_id",
+          "execution_arn.$": "$$.Execution.Id",
+          "state.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "result.$": "$.Payload"
+      },
+      "ResultPath": "$.results",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "CheckOutcome"
+    },
+    "CheckOutcome": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.results.result.pipeline_status",
+          "StringEquals": "failed",
+          "Next": "PipelineFailed"
+        }
+      ],
+      "Default": "PipelineSucceeded"
+    },
+    "PipelineFailed": {
+      "Type": "Fail",
+      "Error": "PipelineFailed",
+      "Cause": "A pipeline step failed. See the PublishResults output and the Observation Bus log group."
+    },
+    "PipelineSucceeded": {
+      "Type": "Succeed",
+      "Comment": "Anomalies do not fail the run; they are published as events for the AIOps agents"
+    }
+  }
+}

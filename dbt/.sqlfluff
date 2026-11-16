@@ -1,0 +1,21 @@
+[sqlfluff]
+dialect = athena
+templater = jinja
+max_line_length = 120
+exclude_rules = LT05, ST06
+
+[sqlfluff:templater:jinja]
+apply_dbt_builtins = true
+load_macros_from_path = macros/utils
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
+
+# Allow column aliases aligned in a column inside select clauses.
+[sqlfluff:layout:type:alias_expression]
+spacing_before = align
+align_within = select_clause
+align_scope = bracketed

@@ -1,0 +1,30 @@
+models:
+  - name: dim_location
+    description: One row per monitored city.
+    columns:
+      - name: location_pk
+        data_tests:
+          - unique
+          - not_null
+
+  - name: fct_city_daily_conditions
+    description: Daily weather and air quality per city (UTC day).
+    columns:
+      - name: city_daily_conditions_pk
+        data_tests:
+          - unique
+          - not_null
+      - name: location_fk
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_pk
+
+  - name: fct_pipeline_health_daily
+    description: Daily ingestion health per source (backfill runs excluded).
+    columns:
+      - name: pipeline_health_daily_pk
+        data_tests:
+          - unique
+          - not_null

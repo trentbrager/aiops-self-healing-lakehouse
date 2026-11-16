@@ -1,0 +1,21 @@
+# Deploy stage: run the full data pipeline against the new deployment and
+# wait for it. Anomalies do not fail this action (they become events); a
+# crashed step does.
+version: 0.2
+
+phases:
+  build:
+    commands:
+      - NAME="deploy-$(echo "${CODEBUILD_RESOLVED_SOURCE_VERSION}" | cut -c1-12)-$(date -u +%Y%m%dT%H%M%S)"
+      - EXEC_ARN="$(aws stepfunctions start-execution --state-machine-arn "${STATE_MACHINE_ARN}" --name "${NAME}" --input '{"trigger":"deploy"}' --query executionArn --output text)"
+      - echo "Started ${EXEC_ARN}"
+      - |
+        while true; do
+          STATUS="$(aws stepfunctions describe-execution --execution-arn "${EXEC_ARN}" --query status --output text)"
+          echo "$(date -u +%T) ${STATUS}"
+          case "${STATUS}" in
+            RUNNING) sleep 20 ;;
+            SUCCEEDED) aws stepfunctions describe-execution --execution-arn "${EXEC_ARN}" --query output --output text; exit 0 ;;
+            *) aws stepfunctions describe-execution --execution-arn "${EXEC_ARN}" --query '[error,cause]' --output text; exit 1 ;;
+          esac
+        done

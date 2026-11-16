@@ -1,0 +1,90 @@
+models:
+  - name: nws_hourly_forecast
+    description: >
+      Typed NWS hourly forecast periods. Keeps every issuance (one row per
+      location, period, and ingest run). Monitored per ingest day for volume
+      drops and null spikes.
+    data_tests:
+      - elementary.volume_anomalies:
+          arguments:
+            timestamp_column: ingested_ts
+            time_bucket: {period: day, count: 1}
+            training_period: {period: day, count: 14}
+            detection_period: {period: day, count: 2}
+            anomaly_direction: drop
+            where_expression: "ingest_run_id not like '{{ var('backfill_run_prefix') }}%'"
+          config:
+            tags: [elementary, api_timeout]
+    columns:
+      - name: location_nk
+        data_tests:
+          - not_null
+      - name: forecast_start_ts
+        data_tests:
+          - not_null
+      - name: temperature
+        data_tests:
+          - elementary.column_anomalies:
+              arguments:
+                column_anomalies: [null_percent]
+                timestamp_column: ingested_ts
+                time_bucket: {period: day, count: 1}
+                training_period: {period: day, count: 14}
+                detection_period: {period: day, count: 2}
+                anomaly_direction: spike
+              config:
+                tags: [elementary, null_spike]
+      - name: short_forecast
+        data_tests:
+          - elementary.column_anomalies:
+              arguments:
+                column_anomalies: [null_percent]
+                timestamp_column: ingested_ts
+                time_bucket: {period: day, count: 1}
+                training_period: {period: day, count: 14}
+                detection_period: {period: day, count: 2}
+                anomaly_direction: spike
+              config:
+                tags: [elementary, null_spike]
+
+  - name: openmeteo_air_quality_hourly
+    description: >
+      Typed Open-Meteo air quality hours. Keeps every pull, so hours repeat
+      across runs. Monitored per ingest day for volume drops (the one-off
+      backfill load is excluded).
+    data_tests:
+      - elementary.volume_anomalies:
+          arguments:
+            timestamp_column: ingested_ts
+            time_bucket: {period: day, count: 1}
+            training_period: {period: day, count: 14}
+            detection_period: {period: day, count: 2}
+            anomaly_direction: drop
+            where_expression: "ingest_run_id not like '{{ var('backfill_run_prefix') }}%'"
+          config:
+            tags: [elementary, api_timeout]
+    columns:
+      - name: location_nk
+        data_tests:
+          - not_null
+      - name: observed_ts
+        data_tests:
+          - not_null
+
+  - name: pipeline_ingestion_audit
+    description: >
+      One row per API call made by the ingest Lambda, including retries
+      summary and failures. API timeouts surface here.
+    data_tests:
+      - ingestion_healthy:
+          config:
+            tags: [api_timeout]
+    columns:
+      - name: ingest_run_id
+        data_tests:
+          - not_null
+      - name: status_cd
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["success", "failed"]

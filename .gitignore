@@ -1,0 +1,43 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+**/.build/
+
+# Personal / environment-specific values (examples are committed)
+*.auto.tfvars
+!*.auto.tfvars.example
+backend.hcl
+
+# Keep the provider lock file (it pins provider checksums)
+!.terraform.lock.hcl
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/package-lock.yml
+edr_target/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,6 @@
+**
+!docker/dbt-runner/
+!dbt/
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/

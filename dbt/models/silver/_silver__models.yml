@@ -1,0 +1,61 @@
+models:
+  - name: city_hourly_forecast
+    description: Latest NWS forecast per location and hour, with wind speed and sky condition parsed from text.
+    columns:
+      - name: city_hourly_forecast_pk
+        data_tests:
+          - unique
+          - not_null
+
+  - name: city_hourly_air_quality
+    description: >
+      Latest Open-Meteo air quality value per location and hour. Null spikes
+      are monitored here on hourly buckets, using the backfilled history as
+      the training baseline.
+    columns:
+      - name: city_hourly_air_quality_pk
+        data_tests:
+          - unique
+          - not_null
+      - name: pm2_5_ugm3
+        data_tests:
+          - elementary.column_anomalies:
+              arguments:
+                column_anomalies: [null_percent]
+                timestamp_column: observed_ts
+                time_bucket: {period: hour, count: 1}
+                training_period: {period: day, count: 14}
+                detection_period: {period: day, count: 2}
+                anomaly_sensitivity: 3
+                anomaly_direction: spike
+              config:
+                tags: [elementary, null_spike]
+      - name: us_aqi
+        data_tests:
+          - elementary.column_anomalies:
+              arguments:
+                column_anomalies: [null_percent]
+                timestamp_column: observed_ts
+                time_bucket: {period: hour, count: 1}
+                training_period: {period: day, count: 14}
+                detection_period: {period: day, count: 2}
+                anomaly_sensitivity: 3
+                anomaly_direction: spike
+              config:
+                tags: [elementary, null_spike]
+
+  - name: city_hourly_conditions
+    description: Hourly conditions per city (air quality spine joined to the latest forecast).
+    columns:
+      - name: city_hourly_conditions_pk
+        data_tests:
+          - unique
+          - not_null
+
+  - name: ingestion_runs
+    description: One row per ingest run and source with call, failure, and retry counts.
+    columns:
+      - name: ingestion_run_pk
+        data_tests:
+          - unique
+          - not_null

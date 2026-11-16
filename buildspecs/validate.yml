@@ -1,0 +1,35 @@
+# Review stage: static checks that need no AWS access.
+version: 0.2
+
+env:
+  variables:
+    DBT_S3_STAGING_DIR: "s3://placeholder/dbt/"
+    DBT_S3_DATA_DIR: "s3://placeholder/"
+    UV_VERSION: "0.11.32"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - bash scripts/ci/install_terraform.sh "${TF_VERSION}"
+      - pip install --quiet "uv==${UV_VERSION}"
+      - uv sync --locked
+  build:
+    commands:
+      - echo "== terraform fmt =="
+      - terraform fmt -check -recursive -diff infra
+      - echo "== terraform validate (each root and module) =="
+      - |
+        for dir in infra/bootstrap infra/environments/demo infra/modules/*; do
+          echo "-- ${dir}"
+          terraform -chdir="${dir}" init -backend=false -input=false -no-color > /dev/null
+          terraform -chdir="${dir}" validate -no-color
+        done
+      - echo "== python lint and unit tests =="
+      - uv run ruff check src tests
+      - uv run ruff format --check src tests
+      - uv run pytest -q
+      - echo "== dbt parse and SQL lint =="
+      - cd dbt && uv run dbt deps && uv run dbt parse --profiles-dir . --target aws && cd ..
+      - uv run sqlfluff lint dbt/models --config dbt/.sqlfluff

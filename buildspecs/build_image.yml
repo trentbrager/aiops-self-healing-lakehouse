@@ -1,0 +1,23 @@
+# Build stage: build and push the dbt runner image, tagged with the commit
+# SHA (immutable tags), then record that tag as the deployed tag.
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+      - IMAGE_TAG="$(echo "${CODEBUILD_RESOLVED_SOURCE_VERSION}" | cut -c1-12)"
+      - REGISTRY="${ECR_REPOSITORY_URL%%/*}"
+      - aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${REGISTRY}"
+  build:
+    commands:
+      - |
+        if aws ecr describe-images --repository-name "${ECR_REPOSITORY_URL#*/}" --image-ids imageTag="${IMAGE_TAG}" >/dev/null 2>&1; then
+          echo "Image ${IMAGE_TAG} already exists; skipping build (immutable tags)."
+        else
+          docker build -f docker/dbt-runner/Dockerfile -t "${ECR_REPOSITORY_URL}:${IMAGE_TAG}" .
+          docker push "${ECR_REPOSITORY_URL}:${IMAGE_TAG}"
+        fi
+  post_build:
+    commands:
+      - aws ssm put-parameter --name "${IMAGE_TAG_PARAMETER}" --value "${IMAGE_TAG}" --type String --overwrite
+      - echo "Deployed image tag is now ${IMAGE_TAG}"

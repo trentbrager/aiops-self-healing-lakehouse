@@ -1,0 +1,49 @@
+[project]
+name = "aiops-self-healing-lakehouse"
+version = "0.1.0"
+description = "Mini AWS lakehouse (Terraform, Lambda, Iceberg, dbt + Elementary) for an AIDev-AIOps self-healing pipeline project"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+# Developer and CI tooling. Runtime pins for the dbt image live in
+# docker/dbt-runner/requirements.txt; keep the dbt versions identical.
+dev = [
+  "dbt-core==1.12.7",
+  "dbt-athena==1.11.1",
+  "elementary-data[athena]==0.26.1",
+  "boto3>=1.40",
+  "git-remote-codecommit>=1.17",
+  "pytest>=8.3",
+  "ruff>=0.14",
+  "sqlfluff>=3.4",
+  "pre-commit>=4.0",
+]
+
+[tool.uv]
+# This repo is a collection of Lambdas, a dbt project, and IaC, not an
+# installable package. uv manages the environment only.
+package = false
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src/lambdas/ingest", "src/lambdas/stage_loader", "src/lambdas/publish_results"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "BLE", "SIM"]
+ignore = [
+  "S608",  # SQL built from validated identifiers in publish_results
+  "S310",  # urllib with fixed https URLs
+  "S311",  # random is used for retry jitter and fault sampling, not cryptography
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "N803"]
+
+[tool.ruff.lint.isort]
+known-local-folder = ["retry", "sources", "faults", "flatten", "handler"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

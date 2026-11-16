@@ -1,0 +1,7 @@
+# Copy to backend.hcl (git-ignored) or paste the backend_hcl output from
+# infra/bootstrap, then run: terraform init -backend-config=backend.hcl
+bucket       = "aiops-tfstate-123456789012-us-east-1"
+key          = "aiops/demo/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

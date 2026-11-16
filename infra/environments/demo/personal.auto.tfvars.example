@@ -1,0 +1,8 @@
+# Copy to personal.auto.tfvars (git-ignored) and fill in.
+# The first local apply stores these values in SSM Parameter Store so the
+# CodePipeline Terraform stages can read them without committing them.
+
+owner                       = "your-name"
+alert_email                 = "you@example.com"
+nws_contact_email           = "you@example.com"
+terraform_state_bucket_name = "aiops-tfstate-123456789012-us-east-1" # from infra/bootstrap output

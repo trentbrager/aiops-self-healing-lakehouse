@@ -1,0 +1,5 @@
+# Pinned runtime for the dbt runner image. Keep the dbt versions identical
+# to the dev dependency group in pyproject.toml.
+dbt-core==1.12.7
+dbt-athena==1.11.1
+elementary-data[athena]==0.26.1

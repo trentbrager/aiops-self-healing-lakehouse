@@ -1,0 +1,39 @@
+name: aiops_lakehouse
+version: "1.0.0"
+config-version: 2
+profile: aiops_lakehouse
+require-dbt-version: [">=1.12.0", "<2.0.0"]
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages", "logs"]
+
+vars:
+  # Backfill executions are started with this name prefix (scripts/backfill_air_quality.sh)
+  # so volume tests can ignore the one-off backfill load.
+  backfill_run_prefix: "backfill-"
+
+models:
+  aiops_lakehouse:
+    # Layer schemas resolve to <target schema>_<layer>, for example aiops_bronze.
+    bronze:
+      +schema: bronze
+      +materialized: view
+    silver:
+      +schema: silver
+      +materialized: table
+      +table_type: iceberg
+    gold:
+      +schema: gold
+      +materialized: table
+      +table_type: iceberg
+
+  elementary:
+    +schema: elementary
+
+data_tests:
+  aiops_lakehouse:
+    # Every test warns instead of erroring so dbt build keeps going and the
+    # publish-results Lambda can report every signal from the run at once.
+    +severity: warn
