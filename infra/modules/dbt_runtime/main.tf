@@ -6,12 +6,15 @@ locals {
   region         = data.aws_region.current.region
   container_name = "dbt"
 
+  # Scope Glue access to the project's databases by prefix. Elementary also
+  # probes for a legacy "<schema>__tests" database on every run, so an
+  # explicit list of database names is not enough.
   glue_catalog_arn = "arn:aws:glue:${local.region}:${local.account_id}:catalog"
-  glue_db_arns = concat(
-    [for db in var.glue_database_names : "arn:aws:glue:${local.region}:${local.account_id}:database/${db}"],
-    ["arn:aws:glue:${local.region}:${local.account_id}:database/default"],
-  )
-  glue_table_arns = [for db in var.glue_database_names : "arn:aws:glue:${local.region}:${local.account_id}:table/${db}/*"]
+  glue_db_arns = [
+    "arn:aws:glue:${local.region}:${local.account_id}:database/${var.glue_database_prefix}_*",
+    "arn:aws:glue:${local.region}:${local.account_id}:database/default",
+  ]
+  glue_table_arns = ["arn:aws:glue:${local.region}:${local.account_id}:table/${var.glue_database_prefix}_*/*"]
 }
 
 # ---------------------------------------------------------------------------

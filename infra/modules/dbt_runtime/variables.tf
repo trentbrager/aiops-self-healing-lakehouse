@@ -13,9 +13,9 @@ variable "stage_database_name" {
   type        = string
 }
 
-variable "glue_database_names" {
-  description = "Glue databases dbt reads from or writes to."
-  type        = list(string)
+variable "glue_database_prefix" {
+  description = "Prefix of the Glue databases dbt reads from or writes to (for example aiops matches aiops_stage, aiops_bronze)."
+  type        = string
 }
 
 variable "athena_workgroup_name" {

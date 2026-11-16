@@ -86,7 +86,7 @@ module "dbt_runtime" {
   name_prefix                = var.name_prefix
   dbt_schema                 = local.catalog_prefix
   stage_database_name        = module.data_catalog.database_names["stage"]
-  glue_database_names        = values(module.data_catalog.database_names)
+  glue_database_prefix       = local.catalog_prefix
   athena_workgroup_name      = module.data_catalog.workgroup_name
   athena_workgroup_arn       = module.data_catalog.workgroup_arn
   stage_bucket_arn           = module.buckets["stage"].bucket_arn

@@ -19,11 +19,17 @@ RUN apt-get update \
 COPY docker/dbt-runner/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
+# The Elementary CLI (edr) runs its own internal dbt project from inside
+# site-packages and installs that project's packages on first use. Hand the
+# directory to the dbt user so edr can write there at runtime.
+RUN useradd --create-home --uid 10001 dbt \
+    && EDR_PROJECT="$(python -c 'import elementary, os; print(os.path.join(os.path.dirname(elementary.__file__), "monitor", "dbt_project"))')" \
+    && chown -R dbt:dbt "${EDR_PROJECT}"
+
 # The dbt user must own the project directory itself: dbt writes
 # dbt_packages/, logs/, and target/ there. COPY --chown only changes the
 # copied files, so create and chown the directory first.
-RUN useradd --create-home --uid 10001 dbt \
-    && mkdir -p /opt/dbt \
+RUN mkdir -p /opt/dbt \
     && chown dbt:dbt /opt/dbt
 WORKDIR /opt/dbt
 
@@ -33,7 +39,10 @@ RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 USER dbt
 
-# Resolve packages at build time so runs never depend on the dbt Hub.
-RUN dbt deps
+# Resolve packages at build time so runs never depend on the dbt Hub,
+# for this project and for the edr internal project.
+RUN dbt deps \
+    && cd "$(python -c 'import elementary, os; print(os.path.join(os.path.dirname(elementary.__file__), "monitor", "dbt_project"))')" \
+    && dbt deps
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
