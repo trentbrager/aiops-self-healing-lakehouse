@@ -11,10 +11,14 @@ locals {
   # explicit list of database names is not enough.
   glue_catalog_arn = "arn:aws:glue:${local.region}:${local.account_id}:catalog"
   glue_db_arns = [
+    "arn:aws:glue:${local.region}:${local.account_id}:database/${var.glue_database_prefix}",
     "arn:aws:glue:${local.region}:${local.account_id}:database/${var.glue_database_prefix}_*",
     "arn:aws:glue:${local.region}:${local.account_id}:database/default",
   ]
-  glue_table_arns = ["arn:aws:glue:${local.region}:${local.account_id}:table/${var.glue_database_prefix}_*/*"]
+  glue_table_arns = [
+    "arn:aws:glue:${local.region}:${local.account_id}:table/${var.glue_database_prefix}/*",
+    "arn:aws:glue:${local.region}:${local.account_id}:table/${var.glue_database_prefix}_*/*",
+  ]
 }
 
 # ---------------------------------------------------------------------------

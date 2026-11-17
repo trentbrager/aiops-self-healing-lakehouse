@@ -31,12 +31,12 @@
 
 
 {% macro iso8601_to_utc_ts(expression) %}
-    {#- Stage timestamps are ISO-8601 strings with or without an offset. -#}
-    cast(from_iso8601_timestamp({{ expression }}) at time zone 'UTC' as timestamp(6))
+{#- Stage timestamps are ISO-8601 strings with or without an offset. -#}
+cast(from_iso8601_timestamp({{ expression }}) at time zone 'UTC' as timestamp)
 {% endmacro %}
 
 
 {% macro stable_hash(columns) %}
     {#- Stable surrogate key: md5 over the pipe-joined, null-safe natural key. -#}
-    lower(to_hex(md5(to_utf8(concat_ws('|', {% for c in columns %}coalesce(cast({{ c }} as varchar), '~null~'){% if not loop.last %}, {% endif %}{% endfor %})))))
+lower(to_hex(md5(to_utf8(concat_ws('|', {% for c in columns %}coalesce(cast({{ c }} as varchar), '~null~'){% if not loop.last %}, {% endif %}{% endfor %})))))
 {% endmacro %}
