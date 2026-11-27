@@ -181,6 +181,35 @@ uv lock --upgrade-package dbt-core  # bump one package
 
 If you bump dbt, dbt-athena, or Elementary, change `docker/dbt-runner/requirements.txt` to the same versions.
 
+## 9a. Phase 2: turn on the agents
+
+**Check Bedrock access.** The account must be able to call the model in `bedrock_inference_profile_id`:
+
+```bash
+AWS_PAGER="" aws bedrock-runtime converse --region us-east-1 \
+  --model-id us.anthropic.claude-sonnet-4-6 \
+  --messages '[{"role":"user","content":[{"text":"Reply with OK"}]}]' \
+  --query "output.message.content[0].text"
+```
+
+`OK` means you are ready. `AccessDeniedException` means the account cannot use that model: try another profile from `aws bedrock list-inference-profiles` and set `bedrock_inference_profile_id` in `terraform.tfvars`.
+
+**Deploy Phase 2 with a local apply first.** The pipeline cannot deploy this change by itself: the old `AICodeReview` project has no Bedrock access and the old Source action has no git history, so the new review would fail before anything is applied. Apply once from your machine:
+
+```bash
+uv sync --locked && make test
+terraform fmt -recursive infra && make validate
+make plan && make apply
+```
+
+After that, pushes go through the pipeline as usual.
+
+**Merged agent PRs live in CodeCommit first.** When you merge an agent pull request in the CodeCommit console, pull it and push so GitHub has it too:
+
+```bash
+git pull origin main && git push origin main
+```
+
 ## 10. Tear down (after the class)
 
 ```bash
@@ -201,4 +230,7 @@ terraform destroy
 | Stage loader: `AccessDeniedException` from Lake Formation | The account uses Lake Formation permissions for new databases. In Lake Formation settings, enable "Use only IAM access control" for new databases, or grant the Lambda and dbt roles access. |
 | NWS calls return 403 | NWS wants a real contact in the User-Agent. Check `nws_contact_email`. |
 | No emails arrive | Confirm the SNS subscription (step 4). |
+| AICodeReview fails with `ModelAccessError` or AccessDenied | The account cannot call the model. Run the Bedrock check in step 9a and change `bedrock_inference_profile_id`. |
+| AICodeReview blocks a commit you know is fine | Fix the finding, or commit again with `[skip-ai-review]` in the message. The email still arrives. |
+| No `aiops-agents` execution after an anomaly | Check that the run event had `anomaly_count > 0` (`scripts/show_events.sh`) and that `agents_enabled` is true. |
 | `RunDataPipeline` fails on the first deploy | Open the Step Functions execution, find the failed state, and check its CloudWatch log group (`/aws/lambda/aiops-*` or `/ecs/aiops-dbt`). |

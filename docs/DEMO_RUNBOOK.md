@@ -1,6 +1,6 @@
 # Demo runbook: failure classes
 
-Each scenario injects one of the three failure classes from the AutonomETL paper, runs the pipeline, and shows the signal that the Phase 2 agents will receive. Reset the switch after each scenario.
+Part 1 injects each of the three failure classes from the AutonomETL paper, runs the pipeline, and shows the signal the agents receive. Part 2 is the live demo with the agents. Reset the switch after each scenario.
 
 The switch is an SSM parameter the ingest Lambda reads on every run:
 
@@ -101,7 +101,7 @@ where table_schema = 'aiops_stage' and table_name = 'nws_hourly_forecast'
 order by ordinal_position;
 ```
 
-## Event envelope (input for Phase 2)
+## Event envelope (input for the agents)
 
 Every `Anomaly Detected` event carries the fields the paper's inter-agent protocol needs (Section IV.D). Phase 1 fills detection; the agents fill the rest.
 
@@ -120,3 +120,80 @@ Every `Anomaly Detected` event carries the fields the paper's inter-agent protoc
   "summary": "2 null_spike signal(s) on city_hourly_air_quality"
 }
 ```
+
+## Part 2: live demo with the agents
+
+Before class: run the pipeline once with the switch at `none`, check that the last run event shows `anomaly_count = 0`, and close any open agent pull requests.
+
+Watch the agents with:
+
+```bash
+scripts/show_agents.sh 5     # path each aiops-agents execution took
+scripts/show_events.sh 30    # includes "Agent Decision" events
+```
+
+### Demo 1: AI code review blocks an over-broad IAM policy (design time)
+
+```bash
+scripts/demo_bad_iam.sh       # commits infra/modules/observability/demo_overbroad.tf
+git push origin main
+```
+
+What to show:
+
+| Where | Evidence |
+|---|---|
+| CodePipeline | Review stage: `AICodeReview` fails, so the pipeline stops before approval |
+| Email | `AI code review: BLOCKED <sha>` with a high finding on `demo_overbroad.tf` (`Action = "*"` on `Resource = "*"`) |
+| S3 | `ai-review/<sha>.md` in the artifacts bucket |
+
+Reset: `git revert --no-edit HEAD && git push origin main`. That review passes.
+
+### Demo 2: schema drift healed through an agent pull request
+
+```bash
+scripts/inject_fault.sh schema_drift air_quality_hourly
+scripts/run_pipeline.sh
+scripts/show_agents.sh 1
+```
+
+What to show:
+
+| Where | Evidence |
+|---|---|
+| Event | One run event with `anomaly_classes = [null_spike, schema_drift]` |
+| Step Functions | `aiops-agents`: LoadContext, Detection, DetectionGate, RCA, RCAGate, Remediation, NotifyPR |
+| RCA output | One root cause (`pm2_5` renamed to `pm25`) explaining both anomalies, lever `bronze_column_mapping` |
+| CodeCommit | One pull request from `agent/<run_id>` changing `openmeteo_air_quality_hourly.sql` to coalesce `pm2_5` and `pm25` |
+| Email | `AIOps: PR opened for schema_drift` with the PR link and ranked causes |
+
+Then close the loop with the switch still on:
+
+1. Merge the pull request in the CodeCommit console. That starts `aiops-delivery`.
+2. The AI code review passes. Approve the pipeline.
+3. Deploy runs the pipeline again. The Bronze column fills from `pm25`, so there is no null spike, and `schema_changes` passes because the columns match the last run. The run event shows `anomaly_count = 0`, so the agents do not start.
+
+Reset: `scripts/inject_fault.sh none`, then `git pull origin main && git push origin main` to sync GitHub.
+
+### Demo 3: API timeout escalated to a human
+
+```bash
+scripts/inject_fault.sh api_timeout air_quality_hourly
+scripts/run_pipeline.sh
+scripts/show_agents.sh 1
+scripts/inject_fault.sh none
+```
+
+What to show:
+
+| Where | Evidence |
+|---|---|
+| Step Functions | `aiops-agents` stops at RCAGate and ends at EscalateRCAGate |
+| RCA output | Top cause: the air quality API is unreachable (every call timed out across all four cities while NWS is healthy), lever `none` |
+| Email | `AIOps: needs a human for api_timeout` with the ranked causes and why no PR was opened |
+
+Teaching point: retry tuning cannot fix an outage, so the playbook sends it to a human instead of guessing.
+
+### Testing the agents without a full pipeline run
+
+`scripts/replay_anomalies.sh <start> <end>` replays archived Observation Bus events from that window. Every run event with anomalies starts `aiops-agents` again.

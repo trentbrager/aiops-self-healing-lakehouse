@@ -57,7 +57,7 @@ The Step Functions run succeeds when anomalies are found and publishes them. It 
 
 - The plan in Review is informational for the human approver. Deploy re-plans after Build so the task definition picks up the new image tag. The tradeoff: the applied plan can differ from the reviewed one if someone changes infrastructure between the two stages. For a single-developer class project that risk is small; a team setup would apply the reviewed plan file.
 - The Terraform CodeBuild role has `PowerUserAccess` plus IAM rights limited to `aiops-*` roles and policies, so the pipeline can manage this stack without touching other IAM in the account.
-- `AICodeReview` is a placeholder action wired into the right stage now, so Phase 2 only replaces its buildspec.
+- `AICodeReview` runs `src/lambdas/agents/code_review.py` with Claude on Bedrock. The Source action outputs a git clone (`CODEBUILD_CLONE_REF`) so the review can diff the commit against its parent. It emails the findings on every run and fails the stage on any high-severity finding, unless the commit message contains `[skip-ai-review]`. It has its own CodeBuild role, so Validate never gets Bedrock or SNS rights.
 
 ## Mapping to the AutonomETL paper
 
@@ -68,5 +68,17 @@ The Step Functions run succeeds when anomalies are found and publishes them. It 
 | Z-score null spike rule, Z >= 3 (Eq. 1) | Elementary `null_percent` with `anomaly_sensitivity: 3` |
 | Exponential backoff with jitter (Eq. 3) | `retry.py` in the ingest Lambda |
 | Typed inter-agent JSON envelope (IV.D) | `Anomaly Detected` event detail |
-| Human Escalation Gateway | SNS email now; approval gate in Phase 2 |
-| Detection, RCA, and Remediation agents | Phase 2 |
+| Human Escalation Gateway | SNS email from the Notify step, plus the pull request and the pipeline's manual approval |
+| Detection, RCA, and Remediation agents | `aiops-agents` state machine, one Lambda per agent (`src/lambdas/agents/`) |
+| Confidence thresholds 0.75 and 0.65 | `DetectionGate` and `RCAGate` Choice states (Terraform variables) |
+
+## Phase 2: AIOps agents
+
+- **Step Functions with one Lambda per agent.** Each agent gathers its context in code, makes one Bedrock Converse call with a forced tool schema, and returns JSON. The confidence gates are Choice states, so the console graph shows every handoff. A free-roaming tool loop or Bedrock AgentCore were considered and set aside: less predictable for a live demo and much more to build.
+- **No vector store.** The RCA agent gets the playbook (`src/lambdas/agents/playbook.md`), the dbt code a fix could touch, Stage column names, Elementary history, and API call outcomes straight in the prompt. A Bedrock Knowledge Base on OpenSearch Serverless would cost far more than the $25 monthly budget.
+- **Once per run, not once per event.** Schema drift on air quality raises both `schema_drift` and `null_spike`. The chain starts from the run event (`anomaly_count > 0`) and sees every anomaly of the run, so one cause opens one pull request.
+- **The agents cannot see the fault switch.** LoadContext drops `telemetry.fault_injection`, and any column, field, or code line about `fault_mode`, so the diagnosis comes from evidence.
+- **Metadata only.** The model sees test results, column names, counts, SQL, YAML, and configuration, never row values. In a FERPA setting the same rule keeps student records out of prompts.
+- **Guard rails in code, not only in prompts.** The Remediation Lambda allows edits only to Bronze SQL, schema YAML, and the `ingest_retry_policy` block in `terraform.tfvars`. Each `old_text` must match exactly once. A second anomaly of the same class comments on the open agent PR instead of opening another. Agents never merge, push to `main`, or run Terraform.
+- **Errors reach a human.** Throttling retries three times; anything else (including model access denied) goes to the `NotifyError` email with the failed agent and the error.
+- **Model.** `us.anthropic.claude-sonnet-4-6` through a US inference profile, set by `bedrock_inference_profile_id`. Newer models were listed in the account but returned AccessDenied on 2026-11-27.

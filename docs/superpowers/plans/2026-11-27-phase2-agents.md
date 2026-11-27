@@ -81,7 +81,7 @@
   - `test_medium_does_not_block`: only `medium` and `low` give False.
   - `test_empty_diff_skips_model` (Review Focus 2): `main()` with `collect_diff` monkeypatched to `""` and a stub client that fails if called. Returns 0, and the published message contains `"no reviewable changes"`.
   - `test_collect_diff_excludes_lock_and_truncates`: in a `tmp_path` git repo with two commits changing `a.tf` and `uv.lock`, the result contains `a.tf`, not `uv.lock`. With `max_bytes=50` it ends with `[diff truncated]`.
-  - `test_report_has_no_em_dash`: `"—" not in format_report(...)`.
+  - `test_report_has_no_em_dash`: `"U+2014" not in format_report(...)`.
 - [ ] **Step 2:** Run `uv run pytest tests/agents/test_code_review.py -v`. Expected: FAIL.
 - [ ] **Step 3:** Implement `code_review.py`. Write `prompts/code_review.md` with the checklist from the spec (IAM least privilege with wildcard actions or resources as `high`, secrets in code as `high`, public S3 as `high`, Terraform and dbt conventions as `medium` or `low`) and the severity definitions.
 - [ ] **Step 4:** Run the same command. Expected: 6 passed.
@@ -202,7 +202,7 @@
   - `test_escalate_lists_causes`: the body contains each cause and its confidence formatted `0.42`.
   - `test_error_mode_names_agent_and_error` (Review Focus 1 and 4): `failed_agent = "rca"`, `error.Error = "ModelOutputError"`. The subject contains `rca` and the body contains `ModelOutputError`.
   - `test_pr_mode_includes_url`.
-  - `test_no_em_dash`: no `—` in any subject or body.
+  - `test_no_em_dash`: no `U+2014` in any subject or body.
 - [ ] **Step 2:** Run `uv run pytest tests/agents/test_notify.py -v`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run the tests. Expected: 4 passed. Then run `uv run ruff check src tests && uv run ruff format --check src tests`. Expected: clean.
@@ -242,7 +242,7 @@
 - Modify: `docs/DEMO_RUNBOOK.md` (Phase 2 section: the three demo scenarios, each with commands, what to show, and how to reset; the drift scenario keeps the fault on until the clean rerun), `README.md` (Phase 2 architecture lines), `docs/DESIGN_DECISIONS.md` (the decisions from the spec), `docs/SETUP.md` (Bedrock access check, the `converse` smoke test, and syncing GitHub after merging agent PRs in CodeCommit)
 
 - [ ] **Step 1:** Write the scripts with `set -euo pipefail`, sourcing `scripts/_common.sh`. Running `bash -n scripts/*.sh` should print nothing.
-- [ ] **Step 2:** Update the docs. `grep -rn $'—' docs README.md` should print nothing.
+- [ ] **Step 2:** Update the docs. `grep -rn $'U+2014' docs README.md` should print nothing.
 - [ ] **Step 3:** Commit: `git commit -m "docs: Phase 2 demo runbook and helpers"`
 
 ### Task 10: Deploy and end-to-end check (Trent runs, Claude guides)
