@@ -10,6 +10,10 @@ Events (source = EVENT_SOURCE):
   * "Pipeline Run Completed" or "Pipeline Run Failed": one per run
   * "Anomaly Detected": one per anomaly class found in the run
 
+It also writes every anomaly event of the run to
+s3://<artifacts>/dbt-runs/<run_id>/anomalies.json (anomalies_key on the run
+event), so the AIOps agent chain can reason about one run as a whole.
+
 The "Anomaly Detected" detail follows the AutonomETL inter-agent envelope
 (Section IV.D): pipeline id, failure timestamp, anomaly class, confidence,
 ranked root causes, and selected remediation. Phase 1 fills the detection
@@ -171,6 +175,14 @@ def build_anomaly_events(
     return events
 
 
+def write_anomalies(s3, bucket: str, run_id: str, events: list[dict[str, Any]]) -> str:
+    """Persist the run's anomaly events so the agent chain can read them all at once."""
+    key = f"dbt-runs/{run_id}/anomalies.json"
+    body = json.dumps({"run_id": run_id, "anomalies": events}, default=str).encode()
+    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
+    return key
+
+
 def put_events(events: list[tuple[str, dict[str, Any]]]) -> None:
     client = boto3.client("events")
     entries = [
@@ -262,6 +274,8 @@ def lambda_handler(event: dict, context: Any) -> dict:
             }
         )
 
+    anomalies_key = write_anomalies(s3, bucket, run_id, anomaly_events)
+
     run_detail = {
         "envelope_version": ENVELOPE_VERSION,
         "pipeline_id": pipeline_id,
@@ -271,6 +285,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         "finished_at": now,
         "anomaly_count": len(anomaly_events),
         "anomaly_classes": sorted({e["anomaly_class"] for e in anomaly_events}),
+        "anomalies_key": anomalies_key,
         "step_error": step_error,
         "elementary_query_error": elementary_error,
         "telemetry": telemetry,

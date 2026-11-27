@@ -1,3 +1,6 @@
+import io
+import json
+
 import pytest
 
 
@@ -55,3 +58,71 @@ def test_run_results_fallback(publish):
     }
     failures = publish.dbt_failures_from_run_results(run_results)
     assert [f["test_type"] for f in failures] == ["model", "dbt_test"]
+
+
+class _NoSuchKey(Exception):
+    pass
+
+
+class _StubS3:
+    class exceptions:  # noqa: N801 - mirrors the boto3 client attribute
+        NoSuchKey = _NoSuchKey
+
+    def __init__(self, objects):
+        self.objects = objects
+        self.puts = []
+
+    def get_object(self, Bucket, Key):  # noqa: N803
+        if Key not in self.objects:
+            raise _NoSuchKey(Key)
+        body = json.dumps(self.objects[Key]).encode()
+        return {"Body": io.BytesIO(body)}
+
+    def put_object(self, **kwargs):
+        self.puts.append(kwargs)
+
+
+class _StubEvents:
+    def __init__(self):
+        self.entries = []
+
+    def put_events(self, Entries):  # noqa: N803
+        self.entries.extend(Entries)
+        return {"FailedEntryCount": 0}
+
+
+def test_handler_writes_anomalies_json(publish, monkeypatch):
+    for key, value in {
+        "PIPELINE_ID": "aiops-pipeline",
+        "ARTIFACTS_BUCKET": "art",
+        "EVENT_SOURCE": "aiops.pipeline",
+        "EVENT_BUS_NAME": "bus",
+        "ELEMENTARY_DATABASE": "aiops_elementary",
+        "ATHENA_WORKGROUP": "aiops",
+    }.items():
+        monkeypatch.setenv(key, value)
+    s3 = _StubS3(
+        {
+            "dbt-runs/run-1/status.json": {
+                "invocation_id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+                "dbt_exit_code": 0,
+            }
+        }
+    )
+    events = _StubEvents()
+    clients = {"s3": s3, "athena": object(), "events": events}
+    monkeypatch.setattr(publish.boto3, "client", lambda name: clients[name])
+    monkeypatch.setattr(
+        publish,
+        "elementary_failures",
+        lambda athena, invocation_id: [{"test_type": "schema_change", "table_name": "air_quality_hourly"}],
+    )
+
+    publish.lambda_handler({"run_id": "run-1", "state": {}}, None)
+
+    key = "dbt-runs/run-1/anomalies.json"
+    written = [p for p in s3.puts if p["Key"] == key]
+    assert len(written) == 1
+    assert len(json.loads(written[0]["Body"])["anomalies"]) == 1
+    run_event = next(e for e in events.entries if e["DetailType"] == "Pipeline Run Completed")
+    assert json.loads(run_event["Detail"])["anomalies_key"] == key

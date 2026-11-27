@@ -59,6 +59,12 @@ data "aws_iam_policy_document" "publish_results" {
   }
 
   statement {
+    sid       = "WriteRunAnomalies"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.artifacts_bucket_arn}/dbt-runs/*"]
+  }
+
+  statement {
     sid       = "ReadElementaryTables"
     actions   = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
     resources = [var.curated_bucket_arn, "${var.curated_bucket_arn}/*"]
