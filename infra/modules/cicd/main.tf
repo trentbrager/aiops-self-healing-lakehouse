@@ -1,7 +1,8 @@
 # AIDev-AIOps loop, CI/CD half:
 #   Source -> Review (Validate | TerraformPlan | AICodeReview) -> Manual Approval
 #          -> Build (dbt runner image) -> Deploy (TerraformApply -> RunDataPipeline)
-# The AICodeReview action is a Phase 2 placeholder for the AI coding agent.
+# AICodeReview is the AI coding agent: it reviews the commit diff with Claude on
+# Bedrock, emails the findings, and fails the stage on high-severity findings.
 
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
@@ -13,6 +14,8 @@ locals {
   pipeline_name = "${var.name_prefix}-delivery"
   # CodePipeline stores artifacts under s3://<bucket>/<first 20 chars of the pipeline name>/
   artifact_prefix = substr(local.pipeline_name, 0, 20)
+
+  inference_profile_arn = "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/${var.bedrock_inference_profile_id}"
 
   tf_var_parameter_names = { for k in keys(var.pipeline_tf_vars) : k => "/${var.name_prefix}/pipeline/tfvars/${k}" }
 
@@ -39,11 +42,15 @@ locals {
       env         = [{ name = "TF_VERSION", value = var.terraform_version, type = "PLAINTEXT" }]
     }
     ai_code_review = {
-      description = "AI coding agent review of the commit (Phase 2 placeholder)"
+      description = "AI coding agent review of the commit (Claude on Bedrock); blocks on high findings"
       buildspec   = "buildspecs/ai_code_review.yml"
-      role        = "review"
+      role        = "ai_review"
       privileged  = false
-      env         = []
+      env = [
+        { name = "BEDROCK_MODEL_ID", value = var.bedrock_inference_profile_id, type = "PLAINTEXT" },
+        { name = "ALERTS_TOPIC_ARN", value = var.alerts_topic_arn, type = "PLAINTEXT" },
+        { name = "ARTIFACTS_BUCKET", value = var.artifacts_bucket_name, type = "PLAINTEXT" },
+      ]
     }
     terraform_plan = {
       description = "Informational terraform plan for the human reviewer"
@@ -268,6 +275,58 @@ data "aws_iam_policy_document" "codebuild_run" {
   }
 }
 
+# AI review role: base + git clone of the source, Bedrock, and the findings email
+resource "aws_iam_role" "codebuild_ai_review" {
+  name               = "${var.name_prefix}-codebuild-ai-review"
+  assume_role_policy = data.aws_iam_policy_document.codebuild_assume.json
+}
+
+data "aws_iam_policy_document" "codebuild_ai_review" {
+  source_policy_documents = [data.aws_iam_policy_document.codebuild_base.json]
+
+  statement {
+    sid       = "CloneSource"
+    actions   = ["codecommit:GitPull"]
+    resources = [aws_codecommit_repository.this.arn]
+  }
+
+  statement {
+    sid       = "InvokeModelThroughProfile"
+    actions   = ["bedrock:InvokeModel"]
+    resources = [local.inference_profile_arn]
+  }
+
+  statement {
+    sid       = "InvokeFoundationModelForProfile"
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:*::foundation-model/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = [local.inference_profile_arn]
+    }
+  }
+
+  statement {
+    sid       = "EmailFindings"
+    actions   = ["sns:Publish"]
+    resources = [var.alerts_topic_arn]
+  }
+
+  statement {
+    sid       = "SaveReport"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.artifacts_bucket_arn}/ai-review/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "codebuild_ai_review" {
+  name   = "codebuild-ai-review"
+  role   = aws_iam_role.codebuild_ai_review.id
+  policy = data.aws_iam_policy_document.codebuild_ai_review.json
+}
+
 resource "aws_iam_role_policy" "codebuild_run" {
   name   = "codebuild-run"
   role   = aws_iam_role.codebuild_run.id
@@ -277,6 +336,7 @@ resource "aws_iam_role_policy" "codebuild_run" {
 locals {
   codebuild_role_arns = {
     review    = aws_iam_role.codebuild_review.arn
+    ai_review = aws_iam_role.codebuild_ai_review.arn
     image     = aws_iam_role.codebuild_image.arn
     terraform = aws_iam_role.codebuild_terraform.arn
     run       = aws_iam_role.codebuild_run.arn
@@ -377,6 +437,7 @@ data "aws_iam_policy_document" "codepipeline" {
       "codecommit:UploadArchive",
       "codecommit:GetUploadArchiveStatus",
       "codecommit:CancelUploadArchive",
+      "codecommit:GitPull",
     ]
     resources = [aws_codecommit_repository.this.arn]
   }
@@ -426,7 +487,8 @@ resource "aws_codepipeline" "this" {
         RepositoryName       = aws_codecommit_repository.this.repository_name
         BranchName           = var.branch
         PollForSourceChanges = "false"
-        OutputArtifactFormat = "CODE_ZIP"
+        # Full git clone so the AI review can diff the commit against its parent.
+        OutputArtifactFormat = "CODEBUILD_CLONE_REF"
       }
     }
   }
@@ -490,7 +552,7 @@ resource "aws_codepipeline" "this" {
 
       configuration = {
         NotificationArn = var.alerts_topic_arn
-        CustomData      = "Review the Validate, TerraformPlan, and AICodeReview logs for this commit before approving."
+        CustomData      = "Check the AI code review email and the Validate and TerraformPlan logs for this commit before approving."
       }
     }
   }

@@ -134,21 +134,22 @@ module "orchestration" {
 module "cicd" {
   source = "../../modules/cicd"
 
-  name_prefix                 = var.name_prefix
-  repository_name             = var.repository_name
-  artifacts_bucket_name       = module.buckets["artifacts"].bucket_name
-  artifacts_bucket_arn        = module.buckets["artifacts"].bucket_arn
-  terraform_version           = var.terraform_version
-  terraform_state_bucket_name = var.terraform_state_bucket_name
-  terraform_state_key         = var.terraform_state_key
-  ecr_repository_url          = module.dbt_runtime.ecr_repository_url
-  ecr_repository_arn          = module.dbt_runtime.ecr_repository_arn
-  image_tag_parameter_name    = module.dbt_runtime.image_tag_parameter_name
-  image_tag_parameter_arn     = module.dbt_runtime.image_tag_parameter_arn
-  state_machine_arn           = module.orchestration.state_machine_arn
-  state_machine_name          = module.orchestration.state_machine_name
-  alerts_topic_arn            = module.observability.alerts_topic_arn
-  log_retention_days          = var.log_retention_days
+  name_prefix                  = var.name_prefix
+  repository_name              = var.repository_name
+  artifacts_bucket_name        = module.buckets["artifacts"].bucket_name
+  artifacts_bucket_arn         = module.buckets["artifacts"].bucket_arn
+  terraform_version            = var.terraform_version
+  terraform_state_bucket_name  = var.terraform_state_bucket_name
+  terraform_state_key          = var.terraform_state_key
+  ecr_repository_url           = module.dbt_runtime.ecr_repository_url
+  ecr_repository_arn           = module.dbt_runtime.ecr_repository_arn
+  image_tag_parameter_name     = module.dbt_runtime.image_tag_parameter_name
+  image_tag_parameter_arn      = module.dbt_runtime.image_tag_parameter_arn
+  state_machine_arn            = module.orchestration.state_machine_arn
+  state_machine_name           = module.orchestration.state_machine_name
+  alerts_topic_arn             = module.observability.alerts_topic_arn
+  bedrock_inference_profile_id = var.bedrock_inference_profile_id
+  log_retention_days           = var.log_retention_days
 
   # Values the pipeline passes back to Terraform as TF_VAR_<key>.
   pipeline_tf_vars = {

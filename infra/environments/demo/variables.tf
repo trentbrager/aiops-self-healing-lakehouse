@@ -144,3 +144,9 @@ variable "terraform_version" {
   type        = string
   default     = "1.16.5"
 }
+
+variable "bedrock_inference_profile_id" {
+  description = "Bedrock inference profile for the AI code review and the AIOps agents. us.anthropic.claude-sonnet-4-6 was confirmed callable on 2026-11-27."
+  type        = string
+  default     = "us.anthropic.claude-sonnet-4-6"
+}

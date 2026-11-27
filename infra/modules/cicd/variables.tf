@@ -97,3 +97,8 @@ variable "log_retention_days" {
   type        = number
   default     = 30
 }
+
+variable "bedrock_inference_profile_id" {
+  description = "Bedrock inference profile the AI code review calls (for example us.anthropic.claude-sonnet-4-6)."
+  type        = string
+}

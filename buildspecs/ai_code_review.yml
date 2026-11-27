@@ -1,12 +1,23 @@
 # Review stage: AI coding agent review (assignment step "AI Coding Agent Review").
-# Phase 1 placeholder. Phase 2 replaces the build commands with a call to the
-# AI review agent, which writes its findings to the build log for the human
-# approver.
+# The source arrives as a git clone (CODEBUILD_CLONE_REF), so the script can
+# diff the commit against its parent. It emails the findings and exits 1 on
+# any high-severity finding unless the commit message has [skip-ai-review].
 version: 0.2
 
+env:
+  variables:
+    UV_VERSION: "0.11.32"
+
 phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - pip install --quiet "uv==${UV_VERSION}"
+      - uv sync --locked
   build:
     commands:
-      - echo "AI Coding Agent Review is not enabled yet (Phase 2)."
       - 'echo "Commit under review: ${CODEBUILD_RESOLVED_SOURCE_VERSION}"'
-      - git log -1 --stat 2>/dev/null || echo "(CodePipeline zip artifact has no git metadata)"
+      # Make sure the parent commit is present even if the clone is shallow.
+      - git fetch --deepen=1 origin 2>/dev/null || true
+      - uv run python src/lambdas/agents/code_review.py
