@@ -27,6 +27,14 @@ from bedrock_client import converse_json, load_text
 
 ALLOWED_PATTERNS = ("dbt/models/bronze/*.sql", "dbt/models/**/_*.yml", "infra/environments/demo/terraform.tfvars")
 TFVARS_PATH = "infra/environments/demo/terraform.tfvars"
+# Each RCA lever may only touch its own files.
+LEVER_PATTERNS = {
+    "bronze_column_mapping": ("dbt/models/bronze/*.sql",),
+    "retry_policy": (TFVARS_PATH,),
+    "elementary_test_config": ("dbt/models/**/_*.yml",),
+}
+# Fixed priority, so the PR's class (and duplicate detection) never depends on model ordering.
+CLASS_PRIORITY = ("schema_drift", "api_timeout", "null_spike", "pipeline_error", "data_anomaly", "data_quality")
 RETRY_BLOCK_RE = re.compile(r"^ingest_retry_policy\s*=\s*\{.*?^\}\s*$\n?", re.DOTALL | re.MULTILINE)
 AGENT_BRANCH_PREFIX = "agent/"
 MAX_DESCRIPTION = 10_000
@@ -62,7 +70,7 @@ def apply_edit(text: str, edit: dict[str, str]) -> str:
     return text.replace(edit["old_text"], edit["new_text"], 1)
 
 
-def validate_edits(edits: list[dict[str, str]], files: dict[str, str]) -> list[str]:
+def validate_edits(edits: list[dict[str, str]], files: dict[str, str], lever: str | None = None) -> list[str]:
     errors: list[str] = []
     if not edits:
         return ["the model proposed no edits"]
@@ -70,6 +78,9 @@ def validate_edits(edits: list[dict[str, str]], files: dict[str, str]) -> list[s
         path = edit.get("path", "")
         if not is_allowed(path):
             errors.append(f"{path}: not on the remediation allow-list")
+            continue
+        if lever is not None and not any(fnmatch.fnmatch(path, p) for p in LEVER_PATTERNS.get(lever, ())):
+            errors.append(f"{path}: the {lever} lever may not change this file")
             continue
         if path not in files:
             errors.append(f"{path}: file not found on the main branch")
@@ -87,15 +98,37 @@ def validate_edits(edits: list[dict[str, str]], files: dict[str, str]) -> list[s
 
 
 def primary_class(context: dict[str, Any], detection: dict[str, Any]) -> str:
-    classes = detection.get("anomaly_classes") or [a.get("anomaly_class") for a in context.get("anomalies", [])]
-    return next((c for c in classes if c), "anomaly")
+    """Highest-priority class among the run's anomalies (Detection's list only as a fallback)."""
+    classes = {a.get("anomaly_class") for a in context.get("anomalies", [])} - {None}
+    classes = classes or set(detection.get("anomaly_classes") or [])
+    for anomaly_class in CLASS_PRIORITY:
+        if anomaly_class in classes:
+            return anomaly_class
+    return sorted(classes)[0] if classes else "anomaly"
 
 
-def find_open_agent_pr(cc, repo: str, anomaly_class: str) -> str | None:
+def _pr_paths(cc, repo: str, target: dict[str, Any]) -> set[str]:
+    response = cc.get_differences(
+        repositoryName=repo,
+        beforeCommitSpecifier=target.get("destinationCommit", ""),
+        afterCommitSpecifier=target.get("sourceCommit", ""),
+    )
+    paths = set()
+    for diff in response.get("differences", []):
+        for side in ("afterBlob", "beforeBlob"):
+            if diff.get(side, {}).get("path"):
+                paths.add(diff[side]["path"])
+    return paths
+
+
+def find_open_agent_pr(cc, repo: str, anomaly_class: str, paths: list[str] | tuple[str, ...] = ()) -> str | None:
+    """An open agent PR for the same class, or one that already changes any of the same files."""
     for pr_id in cc.list_pull_requests(repositoryName=repo, pullRequestStatus="OPEN").get("pullRequestIds", []):
         pr = cc.get_pull_request(pullRequestId=pr_id)["pullRequest"]
-        source = (pr.get("pullRequestTargets") or [{}])[0].get("sourceReference", "")
-        if source.startswith(f"refs/heads/{AGENT_BRANCH_PREFIX}") and f"[{anomaly_class}]" in pr.get("title", ""):
+        target = (pr.get("pullRequestTargets") or [{}])[0]
+        if not target.get("sourceReference", "").startswith(f"refs/heads/{AGENT_BRANCH_PREFIX}"):
+            continue
+        if f"[{anomaly_class}]" in pr.get("title", "") or set(paths) & _pr_paths(cc, repo, target):
             return pr_id
     return None
 
@@ -152,7 +185,7 @@ def lambda_handler(event: dict, ctx: Any) -> dict:
         p: cc.get_file(repositoryName=repo, commitSpecifier=head, filePath=p)["fileContent"].decode() for p in paths
     }
 
-    errors = validate_edits(edits, files)
+    errors = validate_edits(edits, files, lever=top["fixable_by"])
     if errors:
         output = _result("rejected", reason="; ".join(errors))
         publish_decision("remediation", run_id, output)
@@ -160,7 +193,7 @@ def lambda_handler(event: dict, ctx: Any) -> dict:
 
     anomaly_class = primary_class(context, detection)
     description = pr_description(proposal, detection, rca, run_id)
-    existing = find_open_agent_pr(cc, repo, anomaly_class)
+    existing = find_open_agent_pr(cc, repo, anomaly_class, paths)
     if existing:
         targets = cc.get_pull_request(pullRequestId=existing)["pullRequest"]["pullRequestTargets"][0]
         cc.post_comment_for_pull_request(

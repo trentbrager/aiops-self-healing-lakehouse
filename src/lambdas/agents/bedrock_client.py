@@ -12,9 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 HERE = Path(__file__).resolve().parent
+# A long answer can take minutes; botocore's default 60 s read timeout would cut
+# it off and silently re-send the paid call. Step Functions owns retries.
+CLIENT_CONFIG = Config(read_timeout=240, connect_timeout=10, retries={"mode": "standard", "max_attempts": 2})
 
 
 class ModelOutputError(RuntimeError):
@@ -47,7 +51,7 @@ def converse_json(
 ) -> dict[str, Any]:
     """Call the model once and return the input of the forced tool call."""
     model_id = model_id or os.environ["BEDROCK_MODEL_ID"]
-    client = client or boto3.client("bedrock-runtime")
+    client = client or boto3.client("bedrock-runtime", config=CLIENT_CONFIG)
     try:
         response = client.converse(
             modelId=model_id,
@@ -75,8 +79,14 @@ def converse_json(
             raise ThrottlingException(f"Bedrock throttled model {model_id}: {exc}") from exc
         raise
 
+    if response.get("stopReason") == "max_tokens":
+        raise ModelOutputError(f"Model {model_id} hit max_tokens ({max_tokens}); the {tool_name} output is truncated")
     for block in response.get("output", {}).get("message", {}).get("content", []):
         tool_use = block.get("toolUse")
         if tool_use and tool_use.get("name") == tool_name:
-            return tool_use.get("input") or {}
+            result = tool_use.get("input")
+            missing = [k for k in input_schema.get("required", []) if not isinstance(result, dict) or k not in result]
+            if missing:
+                raise ModelOutputError(f"Model {model_id} {tool_name} output is missing {missing}")
+            return result
     raise ModelOutputError(f"Model {model_id} did not return a {tool_name} tool call")

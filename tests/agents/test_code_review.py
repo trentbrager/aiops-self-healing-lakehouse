@@ -46,7 +46,7 @@ def test_medium_does_not_block(cr):
 
 
 def test_empty_diff_skips_model(cr, monkeypatch):
-    monkeypatch.setattr(cr, "collect_diff", lambda repo_dir, max_bytes=60_000: "")
+    monkeypatch.setattr(cr, "collect_diff", lambda repo_dir, max_bytes=60_000, base=None: "")
     monkeypatch.setattr(cr, "commit_info", lambda repo_dir: ("abc1234def", "chore: bump lock"))
     sns, s3 = StubSns(), StubS3()
     code = cr.main(repo_dir=".", client=FailClient(), sns=sns, s3=s3, topic_arn="arn:topic", bucket="b")
@@ -88,7 +88,7 @@ def test_collect_diff_no_parent_is_empty(cr, tmp_path):
 
 
 def test_blocked_run_returns_1_and_emails(cr, monkeypatch):
-    monkeypatch.setattr(cr, "collect_diff", lambda repo_dir, max_bytes=60_000: "diff --git a/a.tf b/a.tf")
+    monkeypatch.setattr(cr, "collect_diff", lambda repo_dir, max_bytes=60_000, base=None: "diff --git a/a.tf b/a.tf")
     monkeypatch.setattr(cr, "commit_info", lambda repo_dir: ("abc1234def", "demo: add helper policy"))
     monkeypatch.setattr(cr, "review", lambda diff, client=None: [_finding("high")])
     sns, s3 = StubSns(), StubS3()

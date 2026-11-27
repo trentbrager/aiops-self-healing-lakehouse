@@ -193,6 +193,7 @@ data "aws_iam_policy_document" "agent" {
         "codecommit:ListPullRequests",
         "codecommit:GetPullRequest",
         "codecommit:PostCommentForPullRequest",
+        "codecommit:GetDifferences",
       ]
       resources = [var.repository_arn]
     }

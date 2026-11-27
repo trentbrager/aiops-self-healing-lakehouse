@@ -130,6 +130,14 @@ data "aws_iam_policy_document" "codebuild_assume" {
 }
 
 data "aws_iam_policy_document" "codebuild_base" {
+  # Every action gets the source as a git clone (CODEBUILD_CLONE_REF), so every
+  # build role must be able to pull the repository.
+  statement {
+    sid       = "CloneSource"
+    actions   = ["codecommit:GitPull"]
+    resources = [aws_codecommit_repository.this.arn]
+  }
+
   statement {
     sid       = "WriteBuildLogs"
     actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
@@ -275,7 +283,7 @@ data "aws_iam_policy_document" "codebuild_run" {
   }
 }
 
-# AI review role: base + git clone of the source, Bedrock, and the findings email
+# AI review role: base + Bedrock, the findings email, and the review reports
 resource "aws_iam_role" "codebuild_ai_review" {
   name               = "${var.name_prefix}-codebuild-ai-review"
   assume_role_policy = data.aws_iam_policy_document.codebuild_assume.json
@@ -283,12 +291,6 @@ resource "aws_iam_role" "codebuild_ai_review" {
 
 data "aws_iam_policy_document" "codebuild_ai_review" {
   source_policy_documents = [data.aws_iam_policy_document.codebuild_base.json]
-
-  statement {
-    sid       = "CloneSource"
-    actions   = ["codecommit:GitPull"]
-    resources = [aws_codecommit_repository.this.arn]
-  }
 
   statement {
     sid       = "InvokeModelThroughProfile"
@@ -316,7 +318,7 @@ data "aws_iam_policy_document" "codebuild_ai_review" {
 
   statement {
     sid       = "SaveReport"
-    actions   = ["s3:PutObject"]
+    actions   = ["s3:GetObject", "s3:PutObject"]
     resources = ["${var.artifacts_bucket_arn}/ai-review/*"]
   }
 }

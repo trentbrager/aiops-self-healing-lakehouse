@@ -23,6 +23,7 @@ from bedrock_client import converse_json, load_text
 SKIP_TAG = "[skip-ai-review]"
 SKIP_GLOBS = ("uv.lock", "**/.terraform.lock.hcl", "*.png", "*.zip")
 TRUNCATED = "[diff truncated]"
+LAST_REVIEWED_KEY = "ai-review/last-reviewed.txt"
 SEVERITIES = ("high", "medium", "low")
 
 
@@ -60,12 +61,27 @@ def _git(repo_dir: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True, text=True, check=False)  # noqa: S603,S607
 
 
-def collect_diff(repo_dir: str, max_bytes: int = 60_000) -> str:
-    """Diff HEAD against its parent, without lock files and binaries. Empty when there is no parent."""
-    if _git(repo_dir, "rev-parse", "--verify", "-q", "HEAD~1").returncode != 0:
+def _usable_base(repo_dir: str, base: str | None) -> bool:
+    if not base or _git(repo_dir, "cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
+        return False
+    is_ancestor = _git(repo_dir, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0
+    return is_ancestor and _git(repo_dir, "rev-parse", "HEAD").stdout.strip() != base
+
+
+def collect_diff(repo_dir: str, max_bytes: int = 60_000, base: str | None = None) -> str:
+    """Diff HEAD against the last reviewed commit (or its parent), without lock files and binaries.
+
+    A push of several commits is reviewed as a whole when base is the last
+    commit that passed review. Empty when there is nothing to compare against.
+    """
+    if _usable_base(repo_dir, base):
+        start = base
+    elif _git(repo_dir, "rev-parse", "--verify", "-q", "HEAD~1").returncode == 0:
+        start = "HEAD~1"
+    else:
         return ""
     excludes = [f":(exclude,glob){g}" if "*" in g else f":(exclude){g}" for g in SKIP_GLOBS]
-    result = _git(repo_dir, "diff", "HEAD~1", "HEAD", "--", ".", *excludes)
+    result = _git(repo_dir, "diff", start, "HEAD", "--", ".", *excludes)
     if result.returncode != 0:
         raise RuntimeError(f"git diff failed: {result.stderr.strip()}")
     diff = result.stdout
@@ -135,19 +151,31 @@ def main(
     s3 = s3 or boto3.client("s3")
 
     sha, message = commit_info(repo_dir)
-    diff = collect_diff(repo_dir)
+    try:
+        last_reviewed = s3.get_object(Bucket=bucket, Key=LAST_REVIEWED_KEY)["Body"].read().decode().strip()
+    except Exception:  # noqa: BLE001 - first run, or the marker is unreadable: review the tip commit
+        last_reviewed = None
+
+    diff = collect_diff(repo_dir, base=last_reviewed)
+    findings: list[Finding] = []
     if not diff.strip():
-        findings: list[Finding] = []
-        report = format_report(
-            sha, findings, blocked=False, note="Nothing to review: no reviewable changes in this commit."
-        )
+        note = "Nothing to review: no reviewable changes in this commit."
+        report = format_report(sha, findings, blocked=False, note=note)
     else:
-        findings = review(diff, client=client)
+        try:
+            findings = review(diff, client=client)
+        except Exception as exc:  # noqa: BLE001 - always tell the human, then fail the stage
+            report = f"AI code review for commit {sha[:7]} FAILED before it could finish.\n\nError: {exc}\n"
+            print(report)
+            sns.publish(TopicArn=topic_arn, Subject=f"AI code review: FAILED {sha[:7]}"[:100], Message=report)
+            return 1
         report = format_report(sha, findings, blocked=should_block(findings, message))
     blocked = should_block(findings, message)
 
     print(report)
     s3.put_object(Bucket=bucket, Key=f"ai-review/{sha}.md", Body=report.encode(), ContentType="text/markdown")
+    if not blocked:
+        s3.put_object(Bucket=bucket, Key=LAST_REVIEWED_KEY, Body=sha.encode(), ContentType="text/plain")
     subject = f"AI code review: {'BLOCKED' if blocked else 'passed'} {sha[:7]}"
     sns.publish(TopicArn=topic_arn, Subject=subject[:100], Message=report)
     return 1 if blocked else 0
