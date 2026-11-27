@@ -29,7 +29,7 @@ default-groups = ["dev"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-src = ["src/lambdas/ingest", "src/lambdas/stage_loader", "src/lambdas/publish_results"]
+src = ["src/lambdas/ingest", "src/lambdas/stage_loader", "src/lambdas/publish_results", "src/lambdas/agents"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "S", "BLE", "SIM"]
@@ -43,7 +43,10 @@ ignore = [
 "tests/**" = ["S101", "S105", "N803"]
 
 [tool.ruff.lint.isort]
-known-local-folder = ["retry", "sources", "faults", "flatten", "handler"]
+known-local-folder = [
+  "retry", "sources", "faults", "flatten", "handler",
+  "bedrock_client", "agent_common", "context", "detection", "rca", "remediation", "notify", "code_review",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

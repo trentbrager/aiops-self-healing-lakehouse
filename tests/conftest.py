@@ -17,7 +17,21 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAMBDAS = REPO_ROOT / "src" / "lambdas"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-SIBLING_MODULES = {"handler", "retry", "sources", "faults", "flatten"}
+SIBLING_MODULES = {
+    "handler",
+    "retry",
+    "sources",
+    "faults",
+    "flatten",
+    "bedrock_client",
+    "agent_common",
+    "context",
+    "detection",
+    "rca",
+    "remediation",
+    "notify",
+    "code_review",
+}
 
 
 def _load(lambda_name: str, module: str):
