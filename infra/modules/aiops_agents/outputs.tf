@@ -10,5 +10,5 @@ output "state_machine_name" {
 
 output "function_names" {
   description = "Agent Lambda function names keyed by agent."
-  value       = { for k, f in aws_lambda_function.agent : k => f.name }
+  value       = { for k, f in aws_lambda_function.agent : k => f.function_name }
 }
