@@ -60,7 +60,7 @@ def test_run_results_fallback(publish):
     assert [f["test_type"] for f in failures] == ["model", "dbt_test"]
 
 
-class _NoSuchKey(Exception):
+class _NoSuchKey(Exception):  # noqa: N818 - mirrors the boto3 exception name
     pass
 
 
