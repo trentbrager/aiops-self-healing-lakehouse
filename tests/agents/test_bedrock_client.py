@@ -45,8 +45,15 @@ def test_access_denied_maps(bc):
         bc.converse_json("sys", "user", "emit", {"type": "object"}, client=client, model_id="m")
 
 
-def test_throttling_propagates(bc):
+def test_throttling_raises_named_error_for_step_functions_retry(bc):
+    # Step Functions matches Retry on the Lambda errorType, which is the exception class name.
     client = StubClient(error=_client_error("ThrottlingException"))
-    with pytest.raises(ClientError) as info:
+    with pytest.raises(bc.ThrottlingException) as info:
         bc.converse_json("sys", "user", "emit", {"type": "object"}, client=client, model_id="m")
-    assert info.value.response["Error"]["Code"] == "ThrottlingException"
+    assert type(info.value).__name__ == "ThrottlingException"
+
+
+def test_other_client_errors_propagate(bc):
+    client = StubClient(error=_client_error("ValidationException"))
+    with pytest.raises(ClientError):
+        bc.converse_json("sys", "user", "emit", {"type": "object"}, client=client, model_id="m")

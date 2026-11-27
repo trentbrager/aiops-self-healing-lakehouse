@@ -25,6 +25,10 @@ class ModelAccessError(RuntimeError):
     """The account cannot call the configured model."""
 
 
+class ThrottlingException(RuntimeError):  # noqa: N818 - Step Functions Retry matches this exact name
+    """Bedrock throttled the request. The state machine retries on this error name."""
+
+
 def load_text(name: str) -> str:
     """Read a prompt file from prompts/<name>, or the playbook when name is 'playbook.md'."""
     path = HERE / name if name == "playbook.md" else HERE / "prompts" / name
@@ -64,8 +68,11 @@ def converse_json(
             },
         )
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") == "AccessDeniedException":
+        code = exc.response.get("Error", {}).get("Code")
+        if code == "AccessDeniedException":
             raise ModelAccessError(f"Bedrock denied access to model {model_id}: {exc}") from exc
+        if code == "ThrottlingException":
+            raise ThrottlingException(f"Bedrock throttled model {model_id}: {exc}") from exc
         raise
 
     for block in response.get("output", {}).get("message", {}).get("content", []):

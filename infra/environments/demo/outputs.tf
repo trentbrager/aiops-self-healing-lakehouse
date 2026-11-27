@@ -65,3 +65,13 @@ output "dbt_local_env" {
     AWS_REGION           = var.aws_region
   }
 }
+
+output "agents_state_machine_arn" {
+  description = "ARN of the aiops-agents state machine."
+  value       = module.aiops_agents.state_machine_arn
+}
+
+output "agent_function_names" {
+  description = "Agent Lambda function names keyed by agent."
+  value       = module.aiops_agents.function_names
+}

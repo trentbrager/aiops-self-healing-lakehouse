@@ -1,0 +1,337 @@
+{
+  "Comment": "AIOps agents: LoadContext -> Detection (gate) -> RCA (gate) -> Remediation PR, or escalate to a human. Started once per pipeline run with anomalies.",
+  "StartAt": "LoadContext",
+  "States": {
+    "LoadContext": {
+      "Type": "Task",
+      "Resource": "${context_function_arn}",
+      "Comment": "Gather metadata for the run; strips the fault switch",
+      "ResultSelector": {
+        "context.$": "$"
+      },
+      "ResultPath": "$",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "LoadContextFailed"
+        }
+      ],
+      "Next": "Detection"
+    },
+    "LoadContextFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "context": {
+          "run_id.$": "$.detail.run_id",
+          "anomalies": []
+        },
+        "error.$": "$.error",
+        "failed_agent": "context"
+      },
+      "Next": "NotifyError"
+    },
+    "Detection": {
+      "Type": "Task",
+      "Resource": "${detection_function_arn}",
+      "ResultPath": "$.detection",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "DetectionFailed"
+        }
+      ],
+      "Next": "DetectionGate"
+    },
+    "DetectionFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "context.$": "$.context",
+        "error.$": "$.error",
+        "failed_agent": "detection"
+      },
+      "Next": "NotifyError"
+    },
+    "DetectionGate": {
+      "Type": "Choice",
+      "Comment": "AutonomETL detection threshold",
+      "Choices": [
+        {
+          "Variable": "$.detection.confidence",
+          "NumericGreaterThanEquals": ${detection_threshold},
+          "Next": "RCA"
+        }
+      ],
+      "Default": "EscalateDetectionGate"
+    },
+    "RCA": {
+      "Type": "Task",
+      "Resource": "${rca_function_arn}",
+      "ResultPath": "$.rca",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RCAFailed"
+        }
+      ],
+      "Next": "RCAGate"
+    },
+    "RCAFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "context.$": "$.context",
+        "error.$": "$.error",
+        "failed_agent": "rca"
+      },
+      "Next": "NotifyError"
+    },
+    "RCAGate": {
+      "Type": "Choice",
+      "Comment": "AutonomETL RCA threshold, and the top cause must have an allowed fix lever",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.rca.top_confidence",
+              "NumericGreaterThanEquals": ${rca_threshold}
+            },
+            {
+              "Variable": "$.rca.top_fixable",
+              "BooleanEquals": true
+            }
+          ],
+          "Next": "Remediation"
+        }
+      ],
+      "Default": "EscalateRCAGate"
+    },
+    "Remediation": {
+      "Type": "Task",
+      "Resource": "${remediation_function_arn}",
+      "ResultPath": "$.remediation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ThrottlingException",
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RemediationFailed"
+        }
+      ],
+      "Next": "RemediationResult"
+    },
+    "RemediationFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "context.$": "$.context",
+        "error.$": "$.error",
+        "failed_agent": "remediation"
+      },
+      "Next": "NotifyError"
+    },
+    "RemediationResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.remediation.outcome",
+          "StringEquals": "rejected",
+          "Next": "EscalateRejected"
+        }
+      ],
+      "Default": "NotifyPR"
+    },
+    "NotifyPR": {
+      "Type": "Task",
+      "Resource": "${notify_function_arn}",
+      "Parameters": {
+        "mode": "pr",
+        "context.$": "$.context",
+        "detection.$": "$.detection",
+        "rca.$": "$.rca",
+        "remediation.$": "$.remediation"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "ResultPath": "$.notify",
+      "End": true
+    },
+    "EscalateDetectionGate": {
+      "Type": "Task",
+      "Resource": "${notify_function_arn}",
+      "Parameters": {
+        "mode": "escalate",
+        "reason": "detection_gate",
+        "context.$": "$.context",
+        "detection.$": "$.detection"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "ResultPath": "$.notify",
+      "End": true
+    },
+    "EscalateRCAGate": {
+      "Type": "Task",
+      "Resource": "${notify_function_arn}",
+      "Parameters": {
+        "mode": "escalate",
+        "reason": "rca_gate",
+        "context.$": "$.context",
+        "detection.$": "$.detection",
+        "rca.$": "$.rca"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "ResultPath": "$.notify",
+      "End": true
+    },
+    "EscalateRejected": {
+      "Type": "Task",
+      "Resource": "${notify_function_arn}",
+      "Parameters": {
+        "mode": "escalate",
+        "reason": "rejected",
+        "context.$": "$.context",
+        "detection.$": "$.detection",
+        "rca.$": "$.rca",
+        "remediation.$": "$.remediation"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "ResultPath": "$.notify",
+      "End": true
+    },
+    "NotifyError": {
+      "Type": "Task",
+      "Resource": "${notify_function_arn}",
+      "Parameters": {
+        "mode": "error",
+        "context.$": "$.context",
+        "error.$": "$.error",
+        "failed_agent.$": "$.failed_agent"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "ResultPath": "$.notify",
+      "End": true
+    }
+  }
+}

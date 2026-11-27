@@ -159,3 +159,31 @@ module "cicd" {
     terraform_state_bucket_name = var.terraform_state_bucket_name
   }
 }
+
+module "aiops_agents" {
+  source = "../../modules/aiops_agents"
+
+  name_prefix                  = var.name_prefix
+  agents_source_dir            = "${local.lambda_src_dir}/agents"
+  build_dir                    = local.build_dir
+  bedrock_inference_profile_id = var.bedrock_inference_profile_id
+  detection_threshold          = var.agent_detection_threshold
+  rca_threshold                = var.agent_rca_threshold
+  agents_enabled               = var.agents_enabled
+  event_bus_name               = module.observability.event_bus_name
+  event_bus_arn                = module.observability.event_bus_arn
+  event_source                 = module.observability.event_source
+  alerts_topic_arn             = module.observability.alerts_topic_arn
+  artifacts_bucket_name        = module.buckets["artifacts"].bucket_name
+  artifacts_bucket_arn         = module.buckets["artifacts"].bucket_arn
+  stage_bucket_arn             = module.buckets["stage"].bucket_arn
+  curated_bucket_arn           = module.buckets["curated"].bucket_arn
+  athena_results_bucket_arn    = module.buckets["athena-results"].bucket_arn
+  athena_workgroup_name        = module.data_catalog.workgroup_name
+  athena_workgroup_arn         = module.data_catalog.workgroup_arn
+  database_names               = module.data_catalog.database_names
+  repository_name              = module.cicd.repository_name
+  repository_arn               = module.cicd.repository_arn
+  branch                       = module.cicd.branch
+  log_retention_days           = var.log_retention_days
+}

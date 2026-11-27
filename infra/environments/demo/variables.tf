@@ -150,3 +150,21 @@ variable "bedrock_inference_profile_id" {
   type        = string
   default     = "us.anthropic.claude-sonnet-4-6"
 }
+
+variable "agent_detection_threshold" {
+  description = "Detection agent confidence needed to continue to RCA (AutonomETL paper: 0.75)."
+  type        = number
+  default     = 0.75
+}
+
+variable "agent_rca_threshold" {
+  description = "RCA top-cause confidence needed to open a pull request (AutonomETL paper: 0.65)."
+  type        = number
+  default     = 0.65
+}
+
+variable "agents_enabled" {
+  description = "Set to false to stop the AIOps agents from starting after pipeline runs."
+  type        = bool
+  default     = true
+}
