@@ -123,7 +123,15 @@ Every `Anomaly Detected` event carries the fields the paper's inter-agent protoc
 
 ## Part 2: live demo with the agents
 
-Before class: run the pipeline once with the switch at `none`, check that the last run event shows `anomaly_count = 0`, and close any open agent pull requests.
+Before class:
+
+1. Close any open agent pull requests and set the switch to `none`.
+2. If you have run the air quality drift before, reset Stage so the rename is new again. Stage keeps every column it ever saw, so a leftover `pm25` would mean only a null spike fires:
+   ```bash
+   scripts/reset_stage_column.sh air_quality_hourly pm25
+   ```
+   It pauses the agents, drops the column in Athena, runs dbt once (Elementary notes the removed column), and turns the agents back on.
+3. Run the pipeline once with the switch at `none` and check that the last run event shows 0 anomaly classes.
 
 Watch the agents with:
 
@@ -164,8 +172,10 @@ What to show:
 | Event | One run event with `anomaly_classes = [null_spike, schema_drift]` |
 | Step Functions | `aiops-agents`: LoadContext, Detection, DetectionGate, RCA, RCAGate, Remediation, NotifyPR |
 | RCA output | One root cause (`pm2_5` renamed to `pm25`) explaining both anomalies, lever `bronze_column_mapping` |
-| CodeCommit | One pull request from `agent/<run_id>` changing `openmeteo_air_quality_hourly.sql` to coalesce `pm2_5` and `pm25` |
+| CodeCommit | One pull request from `agent/<run_id>` changing one line of `openmeteo_air_quality_hourly.sql`: `stage_column(cols, 'pm2_5', 'double')` becomes `stage_column_any(cols, ['pm2_5', 'pm25'], 'double')`, with the alias column unchanged so sqlfluff passes |
 | Email | `AIOps: PR opened for schema_drift` with the PR link and ranked causes |
+
+Guard rails worth pointing out: the Remediation agent may change a Bronze mapping only through the `stage_column` and `stage_column_any` macros, and the Lambda keeps each alias in its column, because the Validate stage's sqlfluff check requires aligned aliases. A free-form `coalesce(...)` edit is rejected and escalated instead.
 
 Then close the loop with the switch still on:
 

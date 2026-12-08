@@ -5,7 +5,7 @@ import pytest
 BRONZE = "dbt/models/bronze/openmeteo_air_quality_hourly.sql"
 TFVARS = "infra/environments/demo/terraform.tfvars"
 PM_OLD = "{{ stage_column(cols, 'pm2_5', 'double') }}"
-PM_NEW = "coalesce({{ stage_column(cols, 'pm2_5', 'double') }}, {{ stage_column(cols, 'pm25', 'double') }})"
+PM_NEW = "{{ stage_column_any(cols, ['pm2_5', 'pm25'], 'double') }}"
 FIXTURE_SQL = (Path(__file__).resolve().parents[1] / "fixtures" / "openmeteo_air_quality_hourly.sql").read_text()
 TFVARS_TEXT = 'aws_region  = "us-east-1"\nmonthly_budget_usd  = 25\n'
 
@@ -126,7 +126,8 @@ def test_opens_pr(rem, monkeypatch):
         "commitId": "main-head",
     }
     put = cc.called("create_commit")[0]["putFiles"][0]
-    assert put["filePath"] == BRONZE and PM_NEW.encode() in put["fileContent"]
+    assert put["filePath"] == BRONZE
+    assert (PM_NEW + "  as pm2_5_ugm3,").encode() in put["fileContent"]  # alias column kept for sqlfluff
     pr = cc.called("create_pull_request")[0]
     assert pr["title"].startswith("[schema_drift]")
     assert "codesuite/codecommit/repositories/aiops-self-healing-lakehouse/pull-requests/12" in result["pr_url"]

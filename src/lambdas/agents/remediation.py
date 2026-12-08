@@ -37,6 +37,10 @@ LEVER_PATTERNS = {
 CLASS_PRIORITY = ("schema_drift", "api_timeout", "null_spike", "pipeline_error", "data_anomaly", "data_quality")
 RETRY_BLOCK_RE = re.compile(r"^ingest_retry_policy\s*=\s*\{.*?^\}\s*$\n?", re.DOTALL | re.MULTILINE)
 AGENT_BRANCH_PREFIX = "agent/"
+# A select line that ends in an alias: "<expression><spaces>as <name>,"
+ALIAS_LINE_RE = re.compile(r"^(?P<expr>\s*\S.*?)(?P<ws>[ \t]+)(?P<alias>as\s+(?P<name>\w+),?)[ \t]*$")
+# Bronze column mappings may only change through the Stage column macros.
+MAPPING_LINE_RE = re.compile(r"^\s*\{\{ stage_column(_any)?\(.*\) \}\}[ \t]+as \w+,?[ \t]*$")
 MAX_DESCRIPTION = 10_000
 
 SCHEMA: dict[str, Any] = {
@@ -66,6 +70,64 @@ def is_allowed(path: str) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for pattern in ALLOWED_PATTERNS) and ".." not in path
 
 
+def _alias_columns(text: str) -> dict[str, int]:
+    """Column where 'as' starts, per alias, for the select lines in text."""
+    columns = {}
+    for line in text.splitlines():
+        match = ALIAS_LINE_RE.match(line)
+        if match:
+            columns[match.group("name")] = len(match.group("expr")) + len(match.group("ws"))
+    return columns
+
+
+def preserve_alias_column(old_text: str, new_text: str) -> str:
+    """Keep each rewritten line's 'as' in the column it had before.
+
+    The repo's sqlfluff config requires aliases in a select to line up, and the
+    model is unreliable at counting spaces. A line keeps its alias column when
+    the new expression fits in front of it; otherwise the line is left as is and
+    validate_edits rejects it.
+    """
+    columns = _alias_columns(old_text)
+    out = []
+    for line in new_text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        ending = line[len(body) :]
+        match = ALIAS_LINE_RE.match(body)
+        if match and match.group("name") in columns:
+            expr, column = match.group("expr"), columns[match.group("name")]
+            if len(expr) + 1 <= column:
+                body = expr + " " * (column - len(expr)) + match.group("alias")
+        out.append(body + ending)
+    return "".join(out)
+
+
+def edited_file(text: str, edit: dict[str, str], path: str) -> str:
+    """The file after the edit, with SQL alias columns kept where they were."""
+    after = apply_edit(text, edit)
+    return preserve_alias_column(text, after) if path.endswith(".sql") else after
+
+
+def _mapping_errors(path: str, before: str, after: str) -> list[str]:
+    old_lines = set(before.splitlines())
+    old_columns = _alias_columns(before)
+    errors = []
+    for line in after.splitlines():
+        if line in old_lines or not line.strip():
+            continue
+        if not MAPPING_LINE_RE.match(line):
+            errors.append(
+                f"{path}: bronze_column_mapping must change a mapping line through stage_column or "
+                f"stage_column_any, one column per line (got: {line.strip()[:80]})"
+            )
+            continue
+        match = ALIAS_LINE_RE.match(line)
+        name = match.group("name") if match else None
+        if name in old_columns and len(match.group("expr")) + len(match.group("ws")) != old_columns[name]:
+            errors.append(f"{path}: the expression for {name} is too long to keep the select's alias column")
+    return errors
+
+
 def apply_edit(text: str, edit: dict[str, str]) -> str:
     return text.replace(edit["old_text"], edit["new_text"], 1)
 
@@ -89,6 +151,11 @@ def validate_edits(edits: list[dict[str, str]], files: dict[str, str], lever: st
         if count != 1:
             errors.append(f"{path}: old_text found {count} times (must be exactly once)")
             continue
+        if lever == "bronze_column_mapping" and path.endswith(".sql"):
+            mapping_errors = _mapping_errors(path, files[path], edited_file(files[path], edit, path))
+            if mapping_errors:
+                errors.extend(mapping_errors)
+                continue
         if path == TFVARS_PATH:
             before = RETRY_BLOCK_RE.sub("", files[path]).strip()
             after = RETRY_BLOCK_RE.sub("", apply_edit(files[path], edit)).strip()
@@ -208,7 +275,7 @@ def lambda_handler(event: dict, ctx: Any) -> dict:
         return output
 
     for edit in edits:
-        files[edit["path"]] = apply_edit(files[edit["path"]], edit)
+        files[edit["path"]] = edited_file(files[edit["path"]], edit, edit["path"])
     agent_branch = f"{AGENT_BRANCH_PREFIX}{run_id}"
     cc.create_branch(repositoryName=repo, branchName=agent_branch, commitId=head)
     cc.create_commit(

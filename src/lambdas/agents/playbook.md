@@ -4,7 +4,7 @@ This playbook tells the agents how to recognize each failure class, how to tell 
 
 Allowed fix levers (the Remediation agent may change nothing else):
 
-- bronze_column_mapping: edit a Bronze model in dbt/models/bronze/*.sql, for example map a renamed Stage column to the existing Bronze column.
+- bronze_column_mapping: edit a Bronze model in dbt/models/bronze/*.sql, for example map a renamed Stage column to the existing Bronze column. Change a mapping only through the stage_column or stage_column_any macros, one column per line; anything else is rejected.
 - retry_policy: set or change the ingest_retry_policy block in infra/environments/demo/terraform.tfvars (max_attempts 1 to 8, base_delay_seconds, max_delay_seconds, jitter_seconds, request_timeout_seconds).
 - elementary_test_config: adjust Elementary test settings in dbt/models/**/_*.yml, only when the evidence shows the test itself is misconfigured.
 - none: no safe automatic fix. Escalate to a human.
@@ -18,7 +18,7 @@ How to tell causes apart:
 - A Stage column disappeared and a new column with a similar name appeared (for example pm2_5 and pm25, or shortForecast and forecastSummary): the producer renamed a field. The null spike on the mapped column is a symptom of the same cause, not a second problem. Treat both anomalies as one root cause.
 - Only new columns appeared and nothing became null: additive change. Low risk; usually no fix is needed beyond mapping the new column if it is useful.
 
-Fix: bronze_column_mapping. Keep the old name working and add the new one, for example `coalesce({{ stage_column(cols, 'pm2_5', 'double') }}, {{ stage_column(cols, 'pm25', 'double') }})`, so history and new rows both load. Change only the affected lines.
+Fix: bronze_column_mapping. Keep the old name working and add the new one with the stage_column_any macro, for example replace `{{ stage_column(cols, 'pm2_5', 'double') }}` with `{{ stage_column_any(cols, ['pm2_5', 'pm25'], 'double') }}`, so history and new rows both load. Change only the call on the affected line; the alias and its alignment stay as they are.
 
 ## Null spike
 
@@ -26,6 +26,7 @@ Symptoms: elementary column_anomalies with null_percent fails on a Silver or Bro
 
 How to tell causes apart:
 
+- The Stage table has the mapped column and a similarly named second column (for example pm2_5 and pm25), and the API calls succeeded: probably a rename that happened in an earlier run, so schema_changes did not fire this time. Treat it like Schema drift.
 - The same run also has schema drift on the source column: see Schema drift. One root cause.
 - No schema change, the Stage column still exists, and the API calls succeeded: the upstream provider sent null values. This is an upstream data quality problem.
 
