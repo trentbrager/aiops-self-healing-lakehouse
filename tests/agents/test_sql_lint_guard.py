@@ -6,7 +6,9 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 BRONZE = "dbt/models/bronze/openmeteo_air_quality_hourly.sql"
-ORIGINAL = (REPO / BRONZE).read_text()
+# Frozen copy of the Bronze model before any rename fix. The live file changes
+# when an agent fix is merged, so the guard tests must not depend on it.
+ORIGINAL = (REPO / "tests/fixtures/openmeteo_air_quality_hourly.sql").read_text()
 OLD_LINE = "    {{ stage_column(cols, 'pm2_5', 'double') }}                as pm2_5_ugm3,"
 
 
@@ -34,6 +36,10 @@ def rem(load_lambda_module):
 
 def test_original_bronze_lints_clean():
     assert violations(ORIGINAL) == ""
+
+
+def test_live_bronze_model_lints_clean():
+    assert violations((REPO / BRONZE).read_text()) == ""
 
 
 ANY_LINE = "    {{ stage_column_any(cols, ['pm2_5', 'pm25'], 'double') }}  as pm2_5_ugm3,"
