@@ -20,7 +20,7 @@ select
     {{ stage_column(cols, 'elevation_m', 'double') }}          as elevation_m,
     {{ iso8601_to_utc_ts(stage_column(cols, 'observed_at')) }}  as observed_ts,
     {{ stage_column(cols, 'pm10', 'double') }}                 as pm10_ugm3,
-    {{ stage_column(cols, 'pm2_5', 'double') }}                as pm2_5_ugm3,
+    {{ stage_column_any(cols, ['pm2_5', 'pm25'], 'double') }}  as pm2_5_ugm3,
     {{ stage_column(cols, 'carbon_monoxide', 'double') }}      as carbon_monoxide_ugm3,
     {{ stage_column(cols, 'nitrogen_dioxide', 'double') }}     as nitrogen_dioxide_ugm3,
     {{ stage_column(cols, 'ozone', 'double') }}                as ozone_ugm3,
